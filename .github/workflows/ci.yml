@@ -84,8 +84,8 @@ jobs:
         run: docker build -t fieldmark:ci .
       - name: Create a database and check it
         run: |
-          mkdir -p data
-          docker run --rm -v "$PWD/data:/data" fieldmark:ci init
-          docker run --rm -v "$PWD/data:/data" fieldmark:ci healthcheck
+          # A named volume takes the owner of /data from the image, which runs without root.
+          docker run --rm -v fieldmark-data:/data fieldmark:ci init
+          docker run --rm -v fieldmark-data:/data fieldmark:ci healthcheck
       - name: The image runs as a non-root user
         run: docker run --rm --entrypoint id fieldmark:ci -u

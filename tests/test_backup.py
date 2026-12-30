@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,7 @@ def test_a_backup_is_a_working_database(store: Store, tmp_path: Path) -> None:
         copy.close()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps access in lists, not in mode bits")
 def test_a_backup_is_readable_by_its_owner_only(store: Store, tmp_path: Path) -> None:
     target = write_backup(store, tmp_path / "private.db")
     assert target.stat().st_mode & 0o777 == 0o600

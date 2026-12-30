@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -83,6 +84,7 @@ def test_opening_an_uninitialised_file_asks_for_init(tmp_path: Path) -> None:
     assert "fieldmark init" in raised.value.message
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows keeps access in lists, not in mode bits")
 def test_the_database_file_is_private_to_its_owner(tmp_path: Path) -> None:
     target = tmp_path / "private.db"
     connection = db_connection.connect(target, create=True)
