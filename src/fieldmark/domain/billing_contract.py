@@ -1,0 +1,161 @@
+"""Billing a contract period, and refusing to bill one twice.
+
+A contract is billed for the period it served, at the price that stood for it.
+The arithmetic is small; the promise is not, because a period billed twice is
+money taken from a customer that the book cannot give back quietly. The rule
+that refuses it lives next to the bill it guards.
+"""
+
+# The declarations below say what this mixin calls on the billing service; they
+# are not bodies, so their arguments go unused.
+# pylint: disable=unused-argument
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import date
+from typing import TYPE_CHECKING
+
+from fieldmark.clock import format_instant
+from fieldmark.db.store import Store
+from fieldmark.domain.billing_reads import not_void_sql
+from fieldmark.domain.contract_terms import (
+    billing_window,
+    days_between,
+    overlap_days,
+    prorate_slice,
+)
+from fieldmark.domain.sql import fill
+from fieldmark.errors import ConflictError
+from fieldmark.ids import INVOICE_PERIOD
+
+if TYPE_CHECKING:
+    from fieldmark.domain.billing_reads import Invoice, InvoiceLine
+    from fieldmark.domain.contracts import ContractRepository
+
+
+class ContractBilling:
+    """The bill a contract raises for the periods it has served."""
+
+    _store: Store
+    lines: Callable[[str], list[InvoiceLine]]
+    _contracts: ContractRepository
+
+    if TYPE_CHECKING:
+
+        def _draft(
+            self,
+            *,
+            number: str,
+            customer_id: str,
+            lines: list[tuple[str, str, int, int, int, int]],
+            contract_id: str | None = None,
+            quote_id: str | None = None,
+        ) -> Invoice: ...
+
+    def invoice_contract_period(
+        self, contract_id: str, *, number: str, first: str, last: str
+    ) -> Invoice:
+        """Bill the fee of every period that falls in a range, prorated at the edges."""
+        with self._store.transaction():
+            # The contract, its price and the periods it has are read inside
+            # the transaction that bills them: a reprice or a void landing
+            # between the read and the write billed a fee the agreement no
+            # longer carried, or one that had already been taken off the book.
+            contract = self._contracts.get(contract_id)
+            if contract.status not in {"active", "suspended", "expired"}:
+                raise ConflictError(
+                    "only a contract that has been in force can be billed",
+                    id=contract_id,
+                    status=contract.status,
+                )
+            window = billing_window(
+                first=first, last=last, end_date=contract.end_date, contract_id=contract_id
+            )
+            lines: list[tuple[str, str, int, int, int, int]] = []
+            billed: list[tuple[date, date]] = []
+            for period_start, period_end in self._contracts.billing_periods(
+                contract_id, first=first, last=last
+            ):
+                days = (period_end - period_start).days
+                charged_from = max(period_start, window[0])
+                charged_to = min(period_end, window[1])
+                used = days_between(charged_from, charged_to)
+                if used == 0:
+                    continue
+                # The fee is measured from the period's own first day, so the days
+                # this range leaves out stay billable and the days it takes are
+                # charged exactly once: a period billed in weeks still comes to its
+                # fee, and a range that starts mid-period charges the part it covers.
+                amount = prorate_slice(
+                    contract.price_cents,
+                    before=days_between(period_start, charged_from),
+                    taken=used,
+                    total=days,
+                )
+                if amount == 0:
+                    continue
+                label = f"{contract.code} {charged_from.isoformat()} to {charged_to.isoformat()}"
+                lines.append(("contract_fee", label, 1, amount, amount, contract.tax_rate_bp))
+                billed.append((charged_from, charged_to))
+            if not lines:
+                raise ConflictError("no billable period falls inside that range", id=contract_id)
+            with self._store.transaction():
+                self._refuse_double_billing(contract_id, billed)
+                invoice = self._draft(  # pylint: disable=assignment-from-no-return
+                    number=number,
+                    customer_id=contract.customer_id,
+                    lines=lines,
+                    contract_id=contract_id,
+                )
+                now = format_instant(self._store.clock.now())
+                fee_lines = [line for line in self.lines(invoice.id) if line.kind == "contract_fee"]
+                for line, (charged_from, charged_to) in zip(fee_lines, billed, strict=False):
+                    self._store.execute(
+                        "UPDATE invoice_lines SET covers_from = ?, covers_to = ? WHERE id = ?",
+                        (charged_from.isoformat(), charged_to.isoformat(), line.id),
+                    )
+                for period_start, period_end in billed:
+                    self._store.execute(
+                        "INSERT INTO invoice_periods"
+                        " (id, invoice_id, contract_id, period_start, period_end, created_at)"
+                        " VALUES (?, ?, ?, ?, ?, ?)",
+                        (
+                            self._store.ids.new(INVOICE_PERIOD),
+                            invoice.id,
+                            contract_id,
+                            period_start.isoformat(),
+                            period_end.isoformat(),
+                            now,
+                        ),
+                    )
+            return invoice
+
+    def _refuse_double_billing(self, contract_id: str, wanted: list[tuple[date, date]]) -> None:
+        """Stop a period that is already on a live invoice from being billed again.
+
+        A void invoice does not count: voiding is how a wrong bill is taken out
+        of the book, and the period has to be billable again afterwards.
+        """
+        rows = self._store.query_all(
+            fill(
+                "SELECT p.period_start, p.period_end, i.number FROM invoice_periods p"
+                " JOIN invoices i ON i.id = p.invoice_id"
+                " WHERE p.contract_id = ? AND {not_void}",
+                not_void=not_void_sql(),
+            ),
+            (contract_id,),
+        )
+        for period_start, period_end in wanted:
+            for row in rows:
+                taken = (
+                    date.fromisoformat(row.text("period_start")),
+                    date.fromisoformat(row.text("period_end")),
+                )
+                if overlap_days((period_start, period_end), taken) > 0:
+                    raise ConflictError(
+                        "that period is already on an invoice",
+                        id=contract_id,
+                        number=row.text("number"),
+                        period_start=period_start.isoformat(),
+                    )

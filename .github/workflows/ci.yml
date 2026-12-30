@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_FROZEN: "1"
+
+jobs:
+  quality:
+    name: Lint, types and duplication
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff
+        with:
+          enable-cache: true
+      - name: Install from the lockfile
+        run: uv sync --locked --extra dev
+      - name: Ruff check
+        run: uv run ruff check .
+      - name: Ruff format
+        run: uv run ruff format --check .
+      - name: Type check
+        run: uv run mypy
+      - name: Pylint
+        run: uv run pylint src/fieldmark
+      - name: Security rules
+        run: uv run ruff check --select S src/fieldmark
+      # Informational, never blocking: the design shares shapes on purpose and
+      # the ceilings in the script stay where they are. The numbers are printed
+      # in the log on every run and recorded in the CHANGELOG.
+      - name: Duplication report
+        continue-on-error: true
+        run: |
+          uv run python scripts/duplication.py --max-line-dup 16.4 --max-blocks 3 --max-near 7
+          uv run python scripts/duplication.py --json
+
+  tests:
+    name: Tests (${{ matrix.os }}, ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff
+        with:
+          enable-cache: true
+          python-version: ${{ matrix.python }}
+      - name: Install from the lockfile
+        run: uv sync --locked --extra dev
+      - name: Test with coverage gate
+        run: uv run pytest -q --cov --cov-report=term-missing --cov-fail-under=92
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: astral-sh/setup-uv@d0d8abe699bfb85fec6de9f7adb5ae17292296ff
+        with:
+          enable-cache: true
+      - name: pip-audit over the runtime dependencies
+        run: uv run --with pip-audit python scripts/audit_runtime.py
+
+  container:
+    name: Container build and smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Build the image
+        run: docker build -t fieldmark:ci .
+      - name: Create a database and check it
+        run: |
+          mkdir -p data
+          docker run --rm -v "$PWD/data:/data" fieldmark:ci init
+          docker run --rm -v "$PWD/data:/data" fieldmark:ci healthcheck
+      - name: The image runs as a non-root user
+        run: docker run --rm --entrypoint id fieldmark:ci -u

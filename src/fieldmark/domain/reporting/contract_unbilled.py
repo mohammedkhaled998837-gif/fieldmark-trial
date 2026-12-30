@@ -1,0 +1,105 @@
+"""The contract fee the book has served and not yet asked for.
+
+`report unbilled` lists the jobs that finished and never reached a bill. A
+contract is the other half of the same question: the cover runs every day, and
+the fee for the days already served is money the trade has earned and not
+asked for. It is the first thing a cash-flow week finds, and nobody could see it.
+
+A period counts once it has finished inside the contract's term, and only while
+no bill that still stands covers it. The fee is the contract's own price for the
+part of the period that has been served, prorated the way the bill prorates it.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date
+
+from fieldmark.clock import local_day
+from fieldmark.db.store import Store
+from fieldmark.domain.contract_terms import days_between, periods_between, prorate_slice
+from fieldmark.domain.contracts import ContractRepository
+
+
+@dataclass(frozen=True)
+class UnbilledFee:
+    """One contract, the periods it has served and the fee nobody asked for."""
+
+    code: str
+    customer_code: str
+    served: int
+    unbilled: int
+    value_cents: int
+    first_unbilled: str
+
+
+@dataclass(frozen=True)
+class UnbilledFeeReport:
+    """Every contract with fee sitting unbilled, the dearest first."""
+
+    as_of: str
+    rows: list[UnbilledFee] = field(default_factory=list)
+
+    @property
+    def periods(self) -> int:
+        """Periods served and unbilled across the contracts listed."""
+        return sum(row.unbilled for row in self.rows)
+
+    @property
+    def value_cents(self) -> int:
+        """What that cover was worth."""
+        return sum(row.value_cents for row in self.rows)
+
+
+def contract_unbilled(store: Store, *, as_of: date | None = None) -> UnbilledFeeReport:
+    """Read every live contract and price the periods it served without a bill."""
+    today = as_of or local_day(store.clock.now(), store.zone)
+    contracts = ContractRepository(store)
+    rows = store.query_all(
+        "SELECT c.id AS id, c.code AS code, cu.code AS customer_code"
+        " FROM service_contracts c JOIN customers cu ON cu.id = c.customer_id"
+        " WHERE c.status IN ('active', 'suspended')"
+        " AND c.starts_on <= ? ORDER BY c.code",
+        (today.isoformat(),),
+    )
+    found = []
+    for row in rows:
+        contract = contracts.get(row.text("id"))
+        last = min(today, contract.end_date)
+        if last < contract.start_date:
+            continue
+        billed = {start for start, _end in contracts.billed_periods(contract.id)}
+        served = 0
+        unbilled = 0
+        value = 0
+        first = ""
+        for start, end in periods_between(
+            contract.start_date, contract.billing_cadence, contract.start_date, last
+        ):
+            if start > last:
+                continue
+            served += 1
+            if start in billed:
+                continue
+            used = days_between(start, min(end, last) if end > last else end)
+            if used <= 0:
+                continue
+            total = days_between(start, end)
+            unbilled += 1
+            value += prorate_slice(contract.price_cents, before=0, taken=used, total=total)
+            if not first:
+                first = start.isoformat()
+        if unbilled == 0:
+            continue
+        found.append(
+            UnbilledFee(
+                code=contract.code,
+                customer_code=row.text("customer_code"),
+                served=served,
+                unbilled=unbilled,
+                value_cents=value,
+                first_unbilled=first,
+            )
+        )
+    found.sort(key=lambda row: (-row.value_cents, row.code))
+    return UnbilledFeeReport(as_of=today.isoformat(), rows=found)

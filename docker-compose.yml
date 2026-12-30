@@ -1,0 +1,17 @@
+# A single service with its database on a named volume. Run
+#   docker compose run --rm fieldmark init
+# once, then use `docker compose run --rm fieldmark <command>`.
+services:
+  fieldmark:
+    build: .
+    image: fieldmark:local
+    environment:
+      FIELDMARK_DB: /data/fieldmark.db
+      FIELDMARK_ACTOR: ${FIELDMARK_ACTOR:-dispatcher@example.com}
+      FIELDMARK_LOG_LEVEL: ${FIELDMARK_LOG_LEVEL:-info}
+    volumes:
+      - fieldmark-data:/data
+    restart: "no"
+
+volumes:
+  fieldmark-data:

@@ -1,0 +1,108 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "fieldmark"
+dynamic = ["version"]
+description = "Field-service operations for equipment maintenance: contracts, dispatch, parts, billing and SLA reporting."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+authors = [{ name = "Trial Author", email = "trial-owner@users.noreply.github.com" }]
+keywords = ["field-service", "maintenance", "dispatch", "service-contracts", "sla", "inventory"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Customer Service",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Office/Business :: Scheduling",
+    "Typing :: Typed",
+]
+dependencies = [
+    "click>=8.1",
+    "structlog>=24.1",
+    "prometheus-client>=0.20",
+    "sentry-sdk>=2.0",
+    "python-dateutil>=2.9",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "pytest-cov>=5",
+    "ruff>=0.6",
+    "pylint>=3.2",
+    "mypy>=1.11",
+    "hypothesis>=6.100",
+    "pip-audit>=2.7",
+    "types-python-dateutil",
+    "PyYAML>=6",
+]
+
+[project.scripts]
+fieldmark = "fieldmark.cli.main:main"
+
+[project.urls]
+Documentation = "https://github.com/trial-owner/fieldmark/blob/main/docs/architecture.md"
+
+[tool.hatch.version]
+path = "src/fieldmark/version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fieldmark"]
+
+[tool.pytest.ini_options]
+addopts = "-q --strict-markers --strict-config"
+testpaths = ["tests"]
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+branch = true
+source = ["fieldmark"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "C4", "DTZ", "RUF", "PT", "T20", "ARG", "PTH", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["ARG001", "S101", "S603", "S607"]
+"scripts/*" = ["T201", "S603", "S607"]
+
+[tool.pylint.main]
+# Pylint runs beside ruff on the checks ruff does not make: real errors and
+# warnings about names, shadowing and dead imports. The opinionated style
+# family is off because ruff format already owns layout.
+disable = ["all"]
+enable = ["E", "W"]
+jobs = 0
+
+[tool.pylint.format]
+max-line-length = 100
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+files = ["src/fieldmark"]
+warn_unreachable = true
+show_error_codes = true
+
+[[tool.mypy.overrides]]
+module = ["sentry_sdk.*", "prometheus_client.*"]
+ignore_missing_imports = true
