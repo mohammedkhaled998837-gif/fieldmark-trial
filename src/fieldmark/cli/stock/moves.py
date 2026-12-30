@@ -181,7 +181,7 @@ def reserve(
     reservation = InventoryRepository(store).reserve(
         work_order_id=job.id, part_id=part.id, location_id=location.id, quantity=quantity
     )
-    sentence = f"held {reservation.quantity} of {part.sku} for {job.code}"
+    sentence = f"held {reservation.quantity} of {part.sku} for {job.code} as {reservation.id}"
     emit_record(context, data=asdict(reservation), sentence=sentence)
     return 0
 

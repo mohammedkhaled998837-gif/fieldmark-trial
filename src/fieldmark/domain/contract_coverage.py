@@ -7,6 +7,8 @@ rule here means the contract itself stays a plain record.
 
 from __future__ import annotations
 
+from datetime import date
+
 from fieldmark.db.store import Store
 from fieldmark.domain.assets import Asset, AssetRepository
 from fieldmark.domain.contracts import ContractRepository
@@ -117,6 +119,21 @@ class ContractCoverage:
                 "DELETE FROM contract_assets WHERE contract_id = ? AND asset_id = ?",
                 (contract_id, asset_id),
             )
+
+    def coverage_on(self, contract_id: str, asset_id: str, day: date) -> str | None:
+        """What the agreement covered on the local day of the call.
+
+        A job done inside the term stays covered when it is billed after the
+        term has run out, so an expired agreement is read by its dates.
+        """
+        row = self._store.query_one(
+            "SELECT c.coverage FROM service_contracts c"
+            " JOIN contract_assets a ON a.contract_id = c.id"
+            " WHERE c.id = ? AND a.asset_id = ? AND c.status IN ('active', 'expired')"
+            " AND ? BETWEEN c.starts_on AND c.ends_on AND a.covered_from <= ?",
+            (contract_id, asset_id, day.isoformat(), day.isoformat()),
+        )
+        return row.text("coverage") if row else None
 
     def covered_assets(self, contract_id: str) -> list[Asset]:
         """Every asset the contract covers."""

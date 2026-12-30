@@ -9,7 +9,9 @@ import pytest
 from fieldmark.db.store import Store
 from fieldmark.domain.assets import Asset
 from fieldmark.domain.billing import BillingService
-from fieldmark.domain.contracts import Contract
+from fieldmark.domain.contract_coverage import ContractCoverage
+from fieldmark.domain.contract_lifecycle import ContractLifecycle
+from fieldmark.domain.contracts import Contract, ContractRepository
 from fieldmark.domain.customers import Customer
 from fieldmark.domain.inventory import InventoryRepository
 from fieldmark.domain.sites import Site
@@ -70,16 +72,159 @@ def test_a_completed_job_is_billed_from_its_hours(
     assert WorkOrderRepository(store).get(completed_job.id).status == "invoiced"
 
 
+def _agreement(store: Store, account: Customer, asset: Asset, coverage: str) -> Contract:
+    draft = ContractRepository(store).create(
+        customer_id=account.id,
+        code="COVER",
+        name="Service agreement",
+        coverage=coverage,
+        billing_cadence="monthly",
+        price_cents=45_000,
+        labour_rate_cents=12_000,
+        parts_markup_bp=1_000,
+        starts_on="2026-03-01",
+        ends_on="2026-04-01",
+    )
+    ContractCoverage(store).cover_asset(draft.id, asset.id, covered_from="2026-03-02")
+    return ContractLifecycle(store).activate(draft.id)
+
+
+@pytest.mark.parametrize("coverage", ["labour_only", "parts_and_labour", "comprehensive"])
+def test_covered_work_is_shown_without_charging_the_customer(
+    store, account, site, asset, technician, billing, coverage, run
+) -> None:
+    contract = _agreement(store, account, asset, coverage)
+    order = WorkOrderRepository(store).create(
+        code="WO-COVER",
+        customer_id=account.id,
+        site_id=site.id,
+        asset_id=asset.id,
+        contract_id=contract.id,
+        kind="corrective",
+        priority="normal",
+        summary="Replace filter",
+    )
+    lifecycle = WorkOrderLifecycle(store)
+    lifecycle.start(order.id)
+    WorkOrderLabour(store).add(
+        order.id,
+        technician_id=technician.id,
+        started_at=store.clock.now(),
+        ended_at=store.clock.now() + timedelta(hours=1),
+        rate_cents=12_000,
+    )
+    stock = InventoryRepository(store)
+    part = stock.add_part(
+        sku="FILTER", name="Filter", category="parts", unit_cost_cents=500, sell_price_cents=1_000
+    )
+    shelf = stock.add_location(code="WH", name="Store", kind="warehouse")
+    stock.record_move(part_id=part.id, location_id=shelf.id, kind="receipt", quantity=2)
+    hold = stock.reserve(work_order_id=order.id, part_id=part.id, location_id=shelf.id, quantity=2)
+    stock.issue(hold.id)
+    lifecycle.complete(order.id, "Fitted")
+    invoice = billing.invoice_work_order(order.id, number="INV-COVER", tax_rate_bp=1_000)
+    labour, parts = billing.lines(invoice.id)
+    assert labour.amount_cents == labour.unit_price_cents == 0
+    assert "covered" in labour.description.lower()
+    assert parts.quantity == 2
+    if coverage == "labour_only":
+        assert "covered" not in parts.description.lower()
+        assert parts.amount_cents == 2_200
+        assert (invoice.tax_cents, invoice.total_cents) == (220, 2_420)
+    else:
+        assert "covered" in parts.description.lower()
+        assert parts.amount_cents == parts.unit_price_cents == 0
+        assert invoice.tax_cents == invoice.total_cents == 0
+    assert billing.issue(invoice.id, issued_on="2026-03-03").status == "issued"
+    status, output, err = run("invoice", "show", "INV-COVER")
+    assert status == 0, err
+    assert "Attended WO-COVER (60 min) (covered)" in output
+    assert ("FILTER Filter (covered)" in output) == (coverage != "labour_only")
+
+
+@pytest.mark.parametrize("reason", ["before_cover", "lapsed", "outside", "suspended"])
+def test_labour_outside_the_agreement_remains_chargeable(
+    store, account, site, asset, technician, billing, reason
+) -> None:
+    contract = _agreement(store, account, asset, "labour_only")
+    if reason == "lapsed":
+        store.clock.advance(timedelta(days=31))
+    reported = store.clock.now() - timedelta(days=1 if reason == "before_cover" else 0)
+    order = WorkOrderRepository(store).create(
+        code="WO-OUT",
+        customer_id=account.id,
+        site_id=site.id,
+        asset_id=asset.id,
+        contract_id=contract.id,
+        kind="corrective",
+        priority="normal",
+        summary="Repair",
+        reported_at=reported,
+    )
+    lifecycle = WorkOrderLifecycle(store)
+    lifecycle.start(order.id)
+    WorkOrderLabour(store).add(
+        order.id,
+        technician_id=technician.id,
+        started_at=reported,
+        ended_at=reported + timedelta(hours=1),
+        rate_cents=12_000,
+    )
+    lifecycle.complete(order.id, "Repaired")
+    if reason == "outside":
+        ContractCoverage(store).uncover_asset(contract.id, asset.id)
+    elif reason == "suspended":
+        ContractLifecycle(store).suspend(contract.id, "On hold")
+    invoice = billing.invoice_work_order(order.id, number="INV-OUT", tax_rate_bp=1_000)
+    assert invoice.subtotal_cents == 12_000
+    assert (invoice.tax_cents, invoice.total_cents) == (1_200, 13_200)
+    assert "covered" not in billing.lines(invoice.id)[0].description.lower()
+
+
+def test_a_job_done_inside_the_term_stays_covered_when_billed_after_it(
+    store, account, site, asset, technician, billing
+) -> None:
+    contract = _agreement(store, account, asset, "labour_only")
+    order = WorkOrderRepository(store).create(
+        code="WO-LATE",
+        customer_id=account.id,
+        site_id=site.id,
+        asset_id=asset.id,
+        contract_id=contract.id,
+        kind="corrective",
+        priority="normal",
+        summary="Repair",
+    )
+    lifecycle = WorkOrderLifecycle(store)
+    lifecycle.start(order.id)
+    WorkOrderLabour(store).add(
+        order.id,
+        technician_id=technician.id,
+        started_at=store.clock.now(),
+        ended_at=store.clock.now() + timedelta(hours=1),
+        rate_cents=12_000,
+    )
+    lifecycle.complete(order.id, "Repaired")
+    billing.invoice_contract_period(
+        contract.id, number="FEE", first="2026-03-01", last="2026-04-01"
+    )
+    store.clock.advance(timedelta(days=31))
+    ContractLifecycle(store).expire(contract.id)
+    invoice = billing.invoice_work_order(order.id, number="INV-LATE", tax_rate_bp=1_000)
+    assert invoice.total_cents == 0
+    assert "covered" in billing.lines(invoice.id)[0].description.lower()
+
+
 def test_parts_are_billed_with_the_contract_markup(
     billing: BillingService,
     store: Store,
     account: Customer,
     site: Site,
     asset: Asset,
-    contract: Contract,
     technician: Technician,
 ) -> None:
     """Parts are fitted before the job closes, so they are issued first."""
+    contract = _agreement(store, account, asset, "labour_only")
     inventory = InventoryRepository(store)
     part = inventory.add_part(
         sku="MOTOR-40",

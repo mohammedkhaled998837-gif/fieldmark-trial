@@ -20,6 +20,7 @@ from fieldmark.domain.billing_reads import (
     not_void_sql,
     status_for_balance,
 )
+from fieldmark.domain.contract_coverage import ContractCoverage
 from fieldmark.domain.contracts import ContractRepository
 from fieldmark.domain.credits import CreditNote, CreditNotes
 from fieldmark.domain.customers import CustomerRepository
@@ -64,37 +65,47 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
                 "only a completed job can be billed", id=work_order_id, status=order.status
             )
         tax = check_integer(tax_rate_bp, field="tax_rate_bp", minimum=0, maximum=10_000)
-        markup = self._markup_for(order)
+        coverage = self._coverage_for(order)
+        parts_covered = coverage in {"parts_and_labour", "comprehensive"}
+        markup = 0 if parts_covered else self._markup_for(order)
         hours_value = self._labour.value_cents(work_order_id)
         lines: list[tuple[str, str, int, int, int, int]] = []
         if hours_value > 0:
             minutes = sum(
                 entry.minutes for entry in self._labour.entries(work_order_id) if entry.billable
             )
+            description = f"Attended {order.code} ({minutes} min)"
+            if coverage is not None:
+                description += " (covered)"
+                hours_value = 0
             lines.append(
                 (
                     "labour",
-                    f"Attended {order.code} ({minutes} min)",
+                    description,
                     1,
                     hours_value,
                     hours_value,
-                    tax,
+                    0 if coverage is not None else tax,
                 )
             )
         for reservation in self._inventory.reservations_for(work_order_id):
             if reservation.status != "issued":
                 continue
             part = self._inventory.get(reservation.part_id)
+            description = f"{part.sku} {part.name}"
             unit = part.sell_price_cents + apply_basis_points(part.sell_price_cents, markup)
+            if parts_covered:
+                description += " (covered)"
+                unit = 0
             amount = unit * reservation.quantity
             lines.append(
                 (
                     "parts",
-                    f"{part.sku} {part.name}",
+                    description,
                     reservation.quantity,
                     unit,
                     amount,
-                    tax,
+                    0 if parts_covered else tax,
                 )
             )
         if not lines:
@@ -109,6 +120,14 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
             )
         WorkOrderLifecycle(self._store).mark_invoiced(work_order_id)
         return self.get(invoice.id)
+
+    def _coverage_for(self, order: WorkOrder) -> str | None:
+        if order.contract_id is None or order.asset_id is None:
+            return None
+        reported = local_day(order.reported, self._sites.get(order.site_id).timezone)
+        return ContractCoverage(self._store).coverage_on(
+            order.contract_id, order.asset_id, reported
+        )
 
     def _markup_for(self, order: WorkOrder) -> int:
         """The parts markup the job's contract allows, when it was still running.
