@@ -12,6 +12,7 @@ finished with ``--reuse-gates`` when this has already passed for the commit.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -29,7 +30,7 @@ def main(argv: list[str]) -> int:
         made = subprocess.run([sys.executable, "-m", "venv", str(target)], cwd=root)
         if made.returncode != 0:
             return made.returncode
-        python = target / "bin" / "python"
+        python = target / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         installed = subprocess.run(
             [str(python), "-m", "pip", "install", "--quiet", "-e", ".[dev]"], cwd=root
         )
