@@ -243,7 +243,7 @@ class TechnicianRepository(TechnicianCertificates):
 
         The day is the day where the work happens, not the day the timestamp
         falls on in UTC. Grouping the stored text put half past midnight in
-        Cairo on the day before, so two visits that both land on one local day
+        Athens on the day before, so two visits that both land on one local day
         were counted as two quieter days and the capacity could be cut below
         what the rota already promised.
         """

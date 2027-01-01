@@ -851,7 +851,7 @@ def test_fixes_gather_under_the_month_the_job_was_closed(store, account, site) -
     )
     store.execute(
         "INSERT INTO audit_log (recorded_at, actor, action, entity, entity_id, detail)"
-        " VALUES (?, 'trial', 'work_order.completed', 'work_order', ?, '{}')",
+        " VALUES (?, 'desk', 'work_order.completed', 'work_order', ?, '{}')",
         (
             format_instant(datetime(2026, 2, 28, 22, 30, tzinfo=timezone.utc)),
             order.id,

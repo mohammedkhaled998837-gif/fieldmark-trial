@@ -66,7 +66,7 @@ def instants(store: Store, start: date, end: date) -> tuple[str, str]:
 
     A report counts the days the manager means, so its edges are midnights where
     the work happens rather than midnights in UTC: a job reported at half past
-    midnight in Cairo belongs to the day the manager just read.
+    midnight in Athens belongs to the day the manager just read.
     """
     opens = "" if start == date.min else day_bounds(start, store.zone)[0]
     closes = day_bounds(end + timedelta(days=1), store.zone)[0]

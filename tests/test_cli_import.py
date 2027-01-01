@@ -6,6 +6,8 @@ import json
 from collections.abc import Callable
 from pathlib import Path
 
+import pytest
+
 Run = Callable[..., tuple[int, str, str]]
 
 HEADER = "code,customer,site,kind,priority,summary\n"
@@ -216,3 +218,22 @@ def test_a_json_import_prints_one_envelope_even_when_it_fails(
     payload = json.loads(err)
     assert payload["ok"] is False
     assert "cost" in json.dumps(payload)
+
+
+@pytest.mark.parametrize(
+    ("kind", "body"),
+    [
+        ("customers", "code,name,email,terms\nNW-1,Northwind,nw@example.com,45\n"),
+        ("assets", "customer,site,code,name,category\nACME,HQ,CH-9,Chiller,chiller\n"),
+        ("parts", PART_HEADER + "FILT-1,Filter,consumable,12.00,19.50,each,4\n"),
+        ("workorders", HEADER + "WO-1,ACME,HQ,corrective,high,Chiller tripped\n"),
+    ],
+)
+def test_a_file_saved_by_excel_as_csv_utf8_is_read(
+    prepared: Run, tmp_path: Path, kind: str, body: str
+) -> None:
+    source = tmp_path / "excel.csv"
+    source.write_text(body, encoding="utf-8-sig")
+    status, out, err = prepared("import", kind, "--from", str(source))
+    assert status == 0, err
+    assert "created 1, skipped 0, failed 0" in out

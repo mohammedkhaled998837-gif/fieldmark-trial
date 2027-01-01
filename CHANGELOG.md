@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+### Fixed
+
+- Imports read a file that Excel saved as "CSV UTF-8".
+
+### Removed
+
+- `python-dateutil`, which no module used.
+
 ## [0.105.0] - 2027-01-01
 
 ### Added
@@ -2087,6 +2095,3 @@
 - Structured logging on stderr, process metrics in Prometheus text format, and
   opt-in crash reporting.
 - Text and JSON output for every command, with a documented exit-status contract.
-
-[Unreleased]: https://github.com/trial-owner/fieldmark/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/trial-owner/fieldmark/releases/tag/v0.1.0

@@ -212,7 +212,7 @@ class PreventivePlanner:
         """The planned visits falling due between today and ``within_days`` from now."""
         self._contracts.get(contract_id)
         # Today is the day where the equipment stands: a visit falling due at
-        # midnight in Cairo is still tomorrow for the two hours London is behind,
+        # midnight in Athens is still tomorrow for the two hours London is behind,
         # and the page that says what is coming left it out.
         today = local_day(self._store.clock.now(), self._zone_of(contract_id))
         horizon = today + timedelta(days=within_days)

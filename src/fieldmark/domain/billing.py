@@ -186,7 +186,7 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
 
         # The day the call came in is the day where the machine stands, not the
         # UTC day it was written down on: a call at half past ten at night in
-        # Cairo is stored as the day before, and the markup it earned read as
+        # Athens is stored as the day before, and the markup it earned read as
         # one from before the contract started.
         reported = local_day(order.reported, self._sites.get(order.site_id).timezone)
         if in_force(

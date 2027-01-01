@@ -346,7 +346,7 @@ class Quotes:
         day, not on it.
 
         Today is the day where the customer is, not the UTC day: a quote that
-        stopped standing at midnight in Cairo is still inside its last day for
+        stopped standing at midnight in Athens is still inside its last day for
         the two hours the clock in London is behind it.
         """
         if quote.valid_until is None:

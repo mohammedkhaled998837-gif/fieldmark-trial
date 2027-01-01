@@ -71,7 +71,7 @@ def quote_speeds(store: Store, *, days: int = 365, until: date | None = None) ->
     gathered: dict[tuple[str, str], list[int]] = {}
     for row in rows:
         # The wait is counted in days where the customer is, so a quote raised
-        # at half past midnight in Cairo is not a day older than it is.
+        # at half past midnight in Athens is not a day older than it is.
         raised_on = local_day(parse_instant(row.text("created_at")), store.zone)
         answered_on = local_day(parse_instant(row.text("updated_at")), store.zone)
         waited = max(0, (answered_on - raised_on).days)

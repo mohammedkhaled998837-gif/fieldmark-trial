@@ -104,7 +104,7 @@ OUTSTANDING_CENTS_SQL = fill(
 #: The invoices that were money on a day: one that went out and had not been
 #: voided by then. An invoice voided later stood on the day being read, so a
 #: statement re-sent for that month still shows it. The bound is the instant the
-#: day ends where the operator is, so a void at half past midnight in Cairo is
+#: day ends where the operator is, so a void at half past midnight in Athens is
 #: the next day's and not the day being read.
 LIVE_INVOICE_AS_OF_SQL = (
     "(i.status IN ('issued', 'part_paid', 'paid')"
@@ -227,7 +227,7 @@ class Invoice:
 
         A statement re-sent for a past month shows the invoices that stood then,
         so an invoice voided since is still on it. The day it was voided is the
-        day where the operator is, so a void at half past midnight in Cairo is
+        day where the operator is, so a void at half past midnight in Athens is
         not read as the day before.
         """
         if self.status != "void" or self.voided_at is None:

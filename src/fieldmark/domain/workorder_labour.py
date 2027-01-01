@@ -58,7 +58,7 @@ class WorkOrderLabour:
         allowed, so an entry written the morning of the work still lands.
 
         Both days are the day where the work is: the clock reads UTC, and an
-        hour booked at half past midnight in Cairo is written down as the day
+        hour booked at half past midnight in Athens is written down as the day
         before, so the comparison used to refuse the evening's own hours.
         """
         zone = self._sites.get(site_id).timezone

@@ -73,7 +73,7 @@ def local_day(moment: datetime, zone: str) -> date:
     """The calendar day an instant falls on where the work happens.
 
     A stored timestamp is UTC, and the day part of it is the day in London: a
-    job reported at half past ten at night in Cairo is written down as the day
+    job reported at half past ten at night in Athens is written down as the day
     before. Comparing that day with a contract's start or a quote's last day
     answers the wrong question for everybody east or west of UTC, so every
     "which day was that" goes through here with the place's own zone.
@@ -84,7 +84,7 @@ def local_day(moment: datetime, zone: str) -> date:
 def day_bounds(day: date, zone: str) -> tuple[str, str]:
     """The two instants a local day runs between, as stored timestamps.
 
-    A day is not a slice of UTC. A visit booked for half past midnight in Cairo
+    A day is not a slice of UTC. A visit booked for half past midnight in Athens
     is stored under the evening before, so asking which day a visit belongs to
     by its stored text puts it on the wrong day for everybody east or west of
     London. The bounds are half open: the first instant is inside the day and

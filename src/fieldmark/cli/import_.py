@@ -52,7 +52,7 @@ def _read(source: Path, columns: tuple[str, ...]) -> list[dict[str, str]]:
     The refusal is a typed error rather than a sentence on the way past, so a
     caller that asked for JSON gets one envelope and a code it can read.
     """
-    with source.open(encoding="utf-8", newline="") as handle:
+    with source.open(encoding="utf-8-sig", newline="") as handle:
         reader = csv.DictReader(handle)
         missing = [name for name in columns if name not in (reader.fieldnames or [])]
         if missing:

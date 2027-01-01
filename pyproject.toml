@@ -29,9 +29,9 @@ dependencies = [
     "structlog>=24.1",
     "prometheus-client>=0.20",
     "sentry-sdk>=2.0",
-    "python-dateutil>=2.9",
-    # Windows ships no time zone list, and every command that reads a zone needs one.
-    "tzdata>=2024.1; sys_platform == 'win32'",
+    # Windows and some small Linux images ship no time zone list, and every command
+    # that reads a zone needs one.
+    "tzdata>=2024.1",
 ]
 
 [project.optional-dependencies]
@@ -43,15 +43,11 @@ dev = [
     "mypy>=1.11",
     "hypothesis>=6.100",
     "pip-audit>=2.7",
-    "types-python-dateutil",
     "PyYAML>=6",
 ]
 
 [project.scripts]
 fieldmark = "fieldmark.cli.main:main"
-
-[project.urls]
-Documentation = "https://github.com/trial-owner/fieldmark/blob/main/docs/architecture.md"
 
 [tool.hatch.version]
 path = "src/fieldmark/version.py"
