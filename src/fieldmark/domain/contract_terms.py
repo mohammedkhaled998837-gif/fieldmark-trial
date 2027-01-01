@@ -156,18 +156,6 @@ def notice_deadline(ends_on: date, notice_days: int) -> date:
     return ends_on - timedelta(days=notice_days)
 
 
-def next_period_end(cadence: str, ends_on: date) -> date:
-    """Where the next term would end if the contract renews for one period."""
-    return add_months(ends_on, MONTHS_PER_CADENCE[cadence])
-
-
-def price_per_day(amount_cents: int, days_total: int) -> int:
-    """A daily rate in cents, rounded down, for comparison only."""
-    if days_total <= 0:
-        raise ValidationError("a period must hold at least one day", field="days_total")
-    return amount_cents // days_total
-
-
 def annualised(amount_cents: int, cadence: str) -> int:
     """What a period price comes to over a year, in cents."""
     if cadence not in MONTHS_PER_CADENCE:
@@ -176,14 +164,6 @@ def annualised(amount_cents: int, cadence: str) -> int:
         )
     periods_per_year = 12 // MONTHS_PER_CADENCE[cadence]
     return amount_cents * periods_per_year
-
-
-def monthly_equivalent(amount_cents: int, cadence: str) -> int:
-    """The monthly value of a period price, rounded half up once."""
-    periods_per_year = 12 // MONTHS_PER_CADENCE[cadence]
-    yearly = amount_cents * periods_per_year
-    whole, remainder = divmod(yearly, 12)
-    return whole + (1 if remainder * 2 >= 12 else 0)
 
 
 def uncovered(start: date, end: date, billed: list[tuple[date, date]]) -> list[tuple[date, date]]:

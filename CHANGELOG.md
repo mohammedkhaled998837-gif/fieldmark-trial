@@ -1,5 +1,16 @@
 ## [Unreleased]
 
+### Changed
+
+- One typed helper looks a record up by its identifier or its code, for every kind of record.
+- The module map lists each module once, with the groupings that module holds.
+- The README and the contributing guide say what CI does: it installs from `uv.lock` and prints the duplication report without blocking a push.
+
+### Removed
+
+- `requirements.txt` and `requirements.lock`, which nothing installed from.
+- Ten functions and constants without a user.
+
 ## [0.106.0] - 2027-01-01
 
 ### Added

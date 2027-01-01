@@ -20,7 +20,6 @@ from fieldmark.errors import NotFoundError
 
 ENTITY = "invoice"
 METHODS = ("bank_transfer", "card", "cash", "cheque")
-LINE_KINDS = ("labour", "parts", "contract_fee", "adjustment")
 STATUSES = ("draft", "issued", "part_paid", "paid", "void")
 OPEN_STATUSES = ("issued", "part_paid")
 
@@ -67,13 +66,6 @@ CREDITED_CENTS_SQL = fill(
 #: What has been handed back to the customer on an invoice.
 REFUNDED_CENTS_SQL = (
     "coalesce((SELECT sum(r.amount_cents) FROM refund_events r WHERE r.invoice_id = i.id), 0)"
-)
-
-#: What is still held on an invoice: money in, less money handed back. A credit
-#: note is not part of this figure: it says the bill was wrong, not that the
-#: customer got their money back, so it cannot fund a refund.
-REFUNDABLE_CENTS_SQL = fill(
-    "max(0, {paid} - {refunded})", paid=PAID_CENTS_SQL, refunded=REFUNDED_CENTS_SQL
 )
 
 #: Money that is still the business's: received, less handed back. A refund

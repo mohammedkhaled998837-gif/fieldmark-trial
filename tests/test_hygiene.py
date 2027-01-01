@@ -218,6 +218,21 @@ def test_no_release_in_the_changelog_is_empty() -> None:
     assert empty == [], f"releases with no entry: {', '.join(empty)}"
 
 
+def test_the_module_map_names_each_module_once_and_its_own_functions() -> None:
+    """A module listed twice says two things, and a grouping named elsewhere misleads."""
+    import re
+
+    text = (PROJECT_ROOT / "docs" / "architecture.md").read_text(encoding="utf-8")
+    rows = re.findall(r"^\| `([\w/]+\.py)` \| (.*) \|$", text, flags=re.MULTILINE)
+    modules = [module for module, _ in rows]
+    assert len(modules) > 100
+    assert sorted(modules) == sorted(set(modules))
+    for module, description in rows:
+        source = (PACKAGE / module).read_text(encoding="utf-8")
+        for name in re.findall(r"`([a-z_]+_by_(?!contract\b)[a-z_]+)`", description):
+            assert f"def {name}(" in source, f"{module} doesn't define {name}"
+
+
 def test_no_database_file_is_committed() -> None:
     """A probe that pointed a command at a bare name left SQLite files in the tree.
 

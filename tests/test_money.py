@@ -16,7 +16,6 @@ from fieldmark.money import (
     format_money,
     parse_basis_points,
     parse_cents,
-    sum_cents,
 )
 
 
@@ -70,14 +69,6 @@ def test_apply_basis_points_rounds_half_away_from_zero() -> None:
     assert apply_basis_points(1000, 725) == 73
     assert apply_basis_points(100, 1250) == 13
     assert apply_basis_points(0, 5000) == 0
-
-
-def test_sum_refuses_values_that_are_not_cents() -> None:
-    assert sum_cents([100, 250, 5]) == 355
-    with pytest.raises(MoneyFormatError):
-        sum_cents([100, 2.5])  # type: ignore[list-item]
-    with pytest.raises(MoneyFormatError):
-        sum_cents([True])  # type: ignore[list-item]
 
 
 def test_allocate_gives_the_remainder_to_the_largest_shares() -> None:

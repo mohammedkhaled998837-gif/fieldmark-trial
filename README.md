@@ -214,8 +214,8 @@ Fieldmark reads configuration from the environment only:
 | `FIELDMARK_TIMEZONE` | The operator's own zone, which decides what day it is for a report window | `UTC` |
 | `FIELDMARK_SENTRY_DSN` | Optional crash reporting endpoint | unset |
 
-`.env.example` lists the same names for local use. `requirements.txt` and
-`requirements.lock` pin the runtime set; `requirements.txt` is what CI installs.
+`.env.example` lists the same names for local use. `uv.lock` pins every
+dependency; CI and the container image both install from it.
 
 ## Exit statuses
 
@@ -309,8 +309,8 @@ Read [docs/command-reference.md](docs/command-reference.md) for every option,
 
 The short version: fork, run `uv sync --extra dev`, then `uv run pytest -q`
 before you open a pull request. Ruff owns formatting, pylint runs beside it on
-errors and warnings, mypy is strict, and the duplication gate in CI is expected
-to fail until the codebase earns a lower ceiling. [CONTRIBUTING.md](CONTRIBUTING.md)
+errors and warnings, and mypy is strict. CI also prints a duplication report,
+which doesn't block a push. [CONTRIBUTING.md](CONTRIBUTING.md)
 has the long version, including how migrations are written and what a report
 module is expected to look like.
 

@@ -34,9 +34,6 @@ ALLOWED_TRANSITIONS: dict[str, tuple[str, ...]] = {
     "cancelled": (),
 }
 CLOSED = ("completed", "invoiced", "cancelled")
-WRITABLE_COLUMNS = frozenset(
-    {"status", "updated_at", "scheduled_for", "responded_at", "completed_at", "resolution_note"}
-)
 
 
 @dataclass(frozen=True)

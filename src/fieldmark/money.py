@@ -9,7 +9,6 @@ cannot be represented exactly is a rate that silently loses money.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from fieldmark.errors import ValidationError
@@ -106,16 +105,6 @@ def divide_rounded(total: int, by: int) -> int:
         raise MoneyFormatError("cannot divide by nothing", field="by")
     exact = Decimal(total) / Decimal(by)
     return int(exact.quantize(Decimal(1), rounding=ROUND_HALF_UP))
-
-
-def sum_cents(amounts: Iterable[int]) -> int:
-    """Add amounts, refusing non-integer members."""
-    total = 0
-    for amount in amounts:
-        if not isinstance(amount, int) or isinstance(amount, bool):
-            raise MoneyFormatError(f"{amount!r} is not an integer number of cents")
-        total += amount
-    return total
 
 
 def allocate(total: int, weights: list[int]) -> list[int]:

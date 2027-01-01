@@ -10,7 +10,6 @@ from fieldmark.domain.workorder_clock import (
     add_business_minutes,
     business_minutes_between,
     due_at,
-    lateness_minutes,
     parse_clock_time,
 )
 from fieldmark.errors import ValidationError
@@ -72,12 +71,6 @@ def test_counting_refuses_a_backwards_range() -> None:
     start = datetime(2026, 3, 2, 9, 0, tzinfo=UTC)
     with pytest.raises(ValidationError):
         business_minutes_between(start, start - timedelta(minutes=1), **WINDOW)
-
-
-def test_lateness_is_zero_when_the_promise_was_met() -> None:
-    due = datetime(2026, 3, 2, 12, 0, tzinfo=UTC)
-    assert lateness_minutes(due, due - timedelta(minutes=30), **WINDOW) == 0
-    assert lateness_minutes(due, datetime(2026, 3, 2, 13, 0, tzinfo=UTC), **WINDOW) == 60
 
 
 def test_due_at_is_the_same_promise_stated_differently() -> None:

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TypeVar, cast
+from functools import partial
+from typing import TypeVar
 
 import click
 
@@ -49,75 +50,40 @@ def _lookup(
     return found
 
 
-def _resolve(
-    reference: str,
-    *,
-    prefix: str,
-    entity: str,
-    repository: object,
-    by_id: str = "get",
-    by_code: str = "find_by_code",
-) -> object:
-    """Find a record by its identifier or by the code an operator knows."""
-    find_id = getattr(repository, by_id)
-    if reference.startswith(f"{prefix}_"):
-        return find_id(reference)
-    found = getattr(repository, by_code)(reference)
-    if found is None:
-        raise NotFoundError(f"no {entity} with code {reference}", entity=entity, value=reference)
-    return found
-
-
 def customer(store: Store, reference: str) -> Customer:
     """Look a customer up by id or by its unique code."""
-    return cast(
-        Customer,
-        _resolve(
-            reference, prefix=CUSTOMER, entity="customer", repository=CustomerRepository(store)
-        ),
+    accounts = CustomerRepository(store)
+    return _lookup(
+        reference,
+        prefix=CUSTOMER,
+        entity="customer",
+        by_id=accounts.get,
+        by_code=accounts.find_by_code,
     )
-
-
-def _resolve_in(
-    reference: str,
-    *,
-    prefix: str,
-    entity: str,
-    repository: object,
-    parent_id: str,
-) -> object:
-    """Find a record whose code is unique only inside a parent record."""
-    find_id = repository.get  # type: ignore[attr-defined]
-    if reference.startswith(f"{prefix}_"):
-        return find_id(reference)
-    found = repository.find_by_code(parent_id, reference)  # type: ignore[attr-defined]
-    if found is None:
-        raise NotFoundError(f"no {entity} with code {reference}", entity=entity, value=reference)
-    return found
 
 
 def site(store: Store, customer_id: str, reference: str) -> Site:
     """Look a site up by id, or by its code within one customer."""
-    found = _resolve_in(
+    sites = SiteRepository(store)
+    return _lookup(
         reference,
         prefix=SITE,
         entity="site",
-        repository=SiteRepository(store),
-        parent_id=customer_id,
+        by_id=sites.get,
+        by_code=partial(sites.find_by_code, customer_id),
     )
-    return cast(Site, found)
 
 
 def asset(store: Store, site_id: str, reference: str) -> Asset:
     """Look an asset up by id, or by its tag within one site."""
-    found = _resolve_in(
+    assets = AssetRepository(store)
+    return _lookup(
         reference,
         prefix=ASSET,
         entity="asset",
-        repository=AssetRepository(store),
-        parent_id=site_id,
+        by_id=assets.get,
+        by_code=partial(assets.find_by_code, site_id),
     )
-    return cast(Asset, found)
 
 
 def locate(store: Store, customer_reference: str, site_reference: str) -> tuple[Customer, Site]:
@@ -128,79 +94,69 @@ def locate(store: Store, customer_reference: str, site_reference: str) -> tuple[
 
 def contract(store: Store, customer_id: str, reference: str) -> Contract:
     """Look a contract up by id, or by its code within one customer."""
-    found = _resolve_in(
+    contracts = ContractRepository(store)
+    return _lookup(
         reference,
         prefix=CONTRACT,
         entity="contract",
-        repository=ContractRepository(store),
-        parent_id=customer_id,
+        by_id=contracts.get,
+        by_code=partial(contracts.find_by_code, customer_id),
     )
-    return cast(Contract, found)
 
 
 def technician(store: Store, reference: str) -> Technician:
     """Look a technician up by id or by the code on the rota."""
-    return cast(
-        Technician,
-        _resolve(
-            reference,
-            prefix=TECHNICIAN,
-            entity="technician",
-            repository=TechnicianRepository(store),
-        ),
+    team = TechnicianRepository(store)
+    return _lookup(
+        reference,
+        prefix=TECHNICIAN,
+        entity="technician",
+        by_id=team.get,
+        by_code=team.find_by_code,
     )
 
 
 def workorder(store: Store, reference: str) -> WorkOrder:
     """Look a work order up by id or by its code."""
-    return cast(
-        WorkOrder,
-        _resolve(
-            reference, prefix=WORK_ORDER, entity="work_order", repository=WorkOrderRepository(store)
-        ),
+    jobs = WorkOrderRepository(store)
+    return _lookup(
+        reference,
+        prefix=WORK_ORDER,
+        entity="work_order",
+        by_id=jobs.get,
+        by_code=jobs.find_by_code,
     )
 
 
 def invoice(store: Store, reference: str) -> Invoice:
     """Look an invoice up by id or by its number."""
-    return cast(
-        Invoice,
-        _resolve(
-            reference,
-            prefix=INVOICE,
-            entity="invoice",
-            repository=BillingService(store),
-            by_code="find_by_number",
-        ),
+    billing = BillingService(store)
+    return _lookup(
+        reference,
+        prefix=INVOICE,
+        entity="invoice",
+        by_id=billing.get,
+        by_code=billing.find_by_number,
     )
 
 
 def part(store: Store, reference: str) -> Part:
     """Look a part up by id or by its SKU."""
-    return cast(
-        Part,
-        _resolve(
-            reference,
-            prefix=PART,
-            entity="part",
-            repository=InventoryRepository(store),
-            by_code="find_by_sku",
-        ),
+    stock = InventoryRepository(store)
+    return _lookup(
+        reference, prefix=PART, entity="part", by_id=stock.get, by_code=stock.find_by_sku
     )
 
 
 def stock_location(store: Store, reference: str) -> StockLocation:
     """Look a stock location up by id or by its code."""
-    return cast(
-        StockLocation,
-        _resolve(
-            reference,
-            prefix=PART,
-            entity="stock_location",
-            repository=InventoryRepository(store),
-            by_id="location",
-            by_code="find_location_by_code",
-        ),
+    stock = InventoryRepository(store)
+    return _lookup(
+        reference,
+        prefix=PART,
+        entity="stock_location",
+        by_id=stock.location,
+        by_code=stock.find_location_by_code,
     )
 
 

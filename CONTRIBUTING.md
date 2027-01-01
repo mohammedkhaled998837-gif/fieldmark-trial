@@ -37,21 +37,19 @@ All three must pass. New behaviour needs a test that would fail without it.
 
 `python scripts/duplication.py .` reports three measures: duplicate lines (raw
 and filtered), repeated six-line blocks, and function pairs whose bodies are at
-least 80% alike. CI gates on all three.
+least 80% alike. CI prints all three on every push and compares them with the
+ceilings below. That step reports; it blocks neither a push nor a tag.
 
-The ceilings are a ratchet. They may be lowered; raising one to turn a red gate
-green is not allowed. A red gate is reported as red, with the measurement that
-made it red.
+The ceilings are a ratchet. They may be lowered; raising one to turn a red
+report green is not allowed. A figure over its ceiling is reported as red, with
+the measurement that made it red.
 
 Two of the three measures reward the opposite of good design: a command layer
 built as a declarative table, or a family of resolvers that share one helper,
 produces *more* alike function bodies and sibling functions than the same code
 written by hand. So they are read as design consistency, not as duplication:
-they are printed in every release note, their trend must be flat or falling
-across three consecutive measurements, and they do not hold a release tag by
-themselves. The filtered duplicate-line figure and the cross-file blocks are
-real duplication, and those must be falling. The gate itself keeps failing on
-all three; nothing is raised to make it pass.
+their trend should be flat or falling. The filtered duplicate-line figure and
+the cross-file blocks are real duplication, and those must be falling.
 
 Current ceilings, measured on the tree that introduced them:
 
@@ -59,7 +57,7 @@ Current ceilings, measured on the tree that introduced them:
 | --- | --- | --- |
 | Filtered duplicate lines | 16.4% | Click option declarations, `with store.transaction():` and other one-line idioms that read worse when hidden behind a helper |
 | Repeated six-line blocks | 3 | Two test arrangements that differ only in the record they build |
-| Near-duplicate function pairs | 7 | The three resolvers that share `_lookup`, and test functions with the same shape |
+| Near-duplicate function pairs | 7 | Test functions with the same shape |
 
 ## Linters
 
@@ -78,8 +76,7 @@ actually runs, not guess from a script name.
 
 - **Locking and upgrading:** `uv` owns `uv.lock`. Run `uv lock --upgrade` on a
   branch, let CI run, and open one change per dependency family so a red build
-  points at one package. `requirements.txt` and `requirements.lock` are exported
-  from the same lock with `uv export`, so they never drift.
+  points at one package. CI and the container image install from that lock.
 - **Auditing what ships:** `pip-audit`, run over the runtime dependencies by
   `scripts/audit_runtime.py`, and as a blocking step in CI. An advisory in a
   runtime dependency is fixed by upgrading; a development-only one is recorded

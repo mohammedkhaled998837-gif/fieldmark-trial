@@ -12,7 +12,6 @@ from __future__ import annotations
 
 from typing import NoReturn
 
-EXIT_OK = 0
 EXIT_NEGATIVE = 1
 EXIT_UNUSABLE = 2
 

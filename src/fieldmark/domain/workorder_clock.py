@@ -132,20 +132,3 @@ def due_at(
         timezone=timezone,
         working_days=working_days,
     )
-
-
-def lateness_minutes(
-    due: datetime,
-    reached: datetime,
-    *,
-    opens: str,
-    closes: str,
-    timezone: str,
-    working_days: frozenset[int] = WORKING_DAYS,
-) -> int:
-    """Attendance minutes by which ``reached`` misses ``due``; zero when early."""
-    if to_utc(reached) <= to_utc(due):
-        return 0
-    return business_minutes_between(
-        due, reached, opens=opens, closes=closes, timezone=timezone, working_days=working_days
-    )

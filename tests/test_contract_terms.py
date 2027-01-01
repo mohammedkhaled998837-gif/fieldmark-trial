@@ -11,13 +11,10 @@ from fieldmark.domain.contract_terms import (
     annualised,
     days_between,
     days_inclusive,
-    monthly_equivalent,
-    next_period_end,
     notice_deadline,
     overlap_days,
     period_bounds,
     periods_between,
-    price_per_day,
     prorate,
 )
 from fieldmark.errors import ValidationError
@@ -90,18 +87,14 @@ def test_day_counts_and_overlap() -> None:
     assert overlap_days(march, (date(2026, 5, 1), date(2026, 6, 1))) == 0
 
 
-def test_notice_and_renewal_dates() -> None:
+def test_notice_dates() -> None:
     assert notice_deadline(date(2026, 9, 2), 30) == date(2026, 8, 3)
     assert notice_deadline(date(2026, 9, 2), 0) == date(2026, 9, 2)
-    assert next_period_end("monthly", date(2026, 9, 2)) == date(2026, 10, 2)
 
 
-def test_annualising_and_monthly_equivalents() -> None:
+def test_annualising_a_period_price() -> None:
     assert annualised(1_000, "monthly") == 12_000
     assert annualised(3_000, "quarterly") == 12_000
     assert annualised(12_000, "annual") == 12_000
-    assert monthly_equivalent(3_000, "quarterly") == 1_000
-    assert monthly_equivalent(1_000, "annual") == 83
-    assert price_per_day(3_000, 90) == 33
     with pytest.raises(ValidationError):
         annualised(100, "weekly")

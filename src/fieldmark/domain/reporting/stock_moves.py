@@ -8,12 +8,10 @@ location that keeps shrinking shows up here before it shows up in a stocktake.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 
 from fieldmark.db.store import Store
 from fieldmark.domain.reporting.window import bounds, instants
-
-_ONE_DAY = timedelta(days=1)
 
 
 @dataclass(frozen=True)
