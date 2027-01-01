@@ -11,9 +11,8 @@ from dataclasses import dataclass
 from datetime import date
 
 from fieldmark.db.store import Store
-from fieldmark.domain.billing_reads import LIVE_CREDIT_SQL, LIVE_INVOICE_SQL
 from fieldmark.domain.sql import fill
-from fieldmark.money import allocate, apply_basis_points
+from fieldmark.money import allocate
 
 
 @dataclass(frozen=True)
@@ -62,25 +61,26 @@ TAX_STATEMENT = (
     "WITH quarters AS ("
     " SELECT strftime('%Y', i.issued_on) || '-Q' ||"
     " ((cast(strftime('%m', i.issued_on) AS INTEGER) - 1) / 3 + 1) AS quarter"
-    " FROM invoices i WHERE {live_invoice}"
-    " AND i.issued_on IS NOT NULL{invoice_cut}"
+    " FROM charges i WHERE"
+    " i.issued_on IS NOT NULL{invoice_cut}"
     " UNION SELECT strftime('%Y', c.issued_on) || '-Q' ||"
     " ((cast(strftime('%m', c.issued_on) AS INTEGER) - 1) / 3 + 1)"
-    " FROM credit_notes c JOIN invoices i ON i.id = c.invoice_id"
-    " WHERE {live_invoice} AND {live}{credit_cut}),"
+    " FROM credit_events c"
+    " WHERE c.issued_on IS NOT NULL{credit_cut}),"
     " billed AS ("
     " SELECT strftime('%Y', i.issued_on) || '-Q' ||"
     " ((cast(strftime('%m', i.issued_on) AS INTEGER) - 1) / 3 + 1) AS quarter,"
-    " count(*) AS invoices, coalesce(sum(i.subtotal_cents), 0) AS net,"
+    " sum(CASE i.event WHEN 'issue' THEN 1 WHEN 'void' THEN -1 ELSE 0 END) AS invoices, "
+    "coalesce(sum(i.subtotal_cents), 0) AS net,"
     " coalesce(sum(i.tax_cents), 0) AS charged"
-    " FROM invoices i WHERE {live_invoice}"
-    " AND i.issued_on IS NOT NULL{invoice_cut} GROUP BY quarter),"
+    " FROM charges i WHERE"
+    " i.issued_on IS NOT NULL{invoice_cut} GROUP BY quarter),"
     " credited AS ("
     " SELECT strftime('%Y', c.issued_on) || '-Q' ||"
     " ((cast(strftime('%m', c.issued_on) AS INTEGER) - 1) / 3 + 1) AS quarter,"
     " coalesce(sum(c.amount_cents), 0) AS gross, coalesce(sum(c.tax_cents), 0) AS tax"
-    " FROM credit_notes c JOIN invoices i ON i.id = c.invoice_id"
-    " WHERE {live_invoice} AND {live}{credit_cut}"
+    " FROM credit_events c"
+    " WHERE c.issued_on IS NOT NULL{credit_cut}"
     " GROUP BY quarter)",
     " SELECT q.quarter AS quarter, coalesce(b.invoices, 0) AS invoices,"
     " coalesce(b.net, 0) AS net, coalesce(b.charged, 0) AS charged,"
@@ -98,8 +98,7 @@ def tax_by_quarter(
 
     Tax is counted in the quarter the invoice went out; a credit is counted in
     the quarter the credit note was issued, which is when the tax it hands back
-    leaves the book. A void invoice is left out of both halves: it was never a
-    sale and the credit against it was never a refund. Quarters with nothing in
+    leaves the book. A withdrawal offsets the charge in its own quarter. Quarters with nothing in
     them still appear for the year asked for, so a gap is visible rather than
     implied.
 
@@ -112,8 +111,6 @@ def tax_by_quarter(
     rows = store.query_all(
         fill(
             "".join(statement),
-            live=LIVE_CREDIT_SQL,
-            live_invoice=LIVE_INVOICE_SQL,
             invoice_cut=" AND i.issued_on <= ?" if cut else "",
             credit_cut=" AND c.issued_on <= ?" if cut else "",
         ),
@@ -195,28 +192,6 @@ def _rate_cuts(
     return "".join(billed), "".join(credited), tuple(billed_values), tuple(credited_values)
 
 
-def _rate_lines(store: Store, cut: str, values: tuple[str, ...]) -> dict[str, dict[int, int]]:
-    """Each invoice's lines, as the money it carried at each rate."""
-    rows = store.query_all(
-        fill(
-            "SELECT l.invoice_id AS invoice_id, l.tax_rate_bp AS rate,"
-            " coalesce(sum(l.amount_cents), 0) AS amount"
-            " FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id"
-            " WHERE {live_invoice} AND i.issued_on IS NOT NULL{cut}"
-            " GROUP BY l.invoice_id, l.tax_rate_bp",
-            live_invoice=LIVE_INVOICE_SQL,
-            cut=cut,
-        ),
-        values,
-    )
-    by_invoice: dict[str, dict[int, int]] = {}
-    for row in rows:
-        by_invoice.setdefault(row.text("invoice_id"), {})[row.integer("rate")] = row.integer(
-            "amount"
-        )
-    return by_invoice
-
-
 def tax_by_rate(
     store: Store, *, year: int | None = None, until: date | None = None
 ) -> list[RateTax]:
@@ -227,7 +202,7 @@ def tax_by_rate(
     each of them apart, and a single total hides which of them the money came
     from. The rules are the quarter view's rules read one rate at a time: tax
     counts on the invoice, the tax a credit note hands back counts on the note,
-    and a void invoice is in neither half.
+    and a withdrawal offsets the charge on its own day.
 
     Tax is per line, at the rate written on the line, so the charge for a rate
     is the same rounding the bill itself used. A credit note carries one amount
@@ -236,14 +211,20 @@ def tax_by_rate(
     to the whole: a credit is never counted twice or lost between two rates.
     """
     billed_cut, credited_cut, billed_values, credited_values = _rate_cuts(year, until)
-    by_invoice = _rate_lines(store, billed_cut, billed_values)
+    charged_rows = store.query_all(
+        fill(
+            "SELECT i.event,i.invoice_id,i.tax_rate_bp AS rate,"
+            "i.amount_cents AS amount,i.tax_cents AS tax"
+            " FROM charge_lines i WHERE i.issued_on IS NOT NULL{cut}",
+            cut=billed_cut,
+        ),
+        billed_values,
+    )
     credited_rows = store.query_all(
         fill(
             "SELECT c.invoice_id AS invoice_id, c.amount_cents AS amount,"
-            " c.tax_cents AS tax FROM credit_notes c JOIN invoices i ON i.id = c.invoice_id"
-            " WHERE {live_invoice} AND {live}{credit_cut}",
-            live_invoice=LIVE_INVOICE_SQL,
-            live=LIVE_CREDIT_SQL,
+            " c.tax_cents AS tax FROM credit_events c"
+            " WHERE c.issued_on IS NOT NULL{credit_cut}",
             credit_cut=credited_cut,
         ),
         credited_values,
@@ -253,34 +234,45 @@ def tax_by_rate(
     credited: dict[int, int] = {}
     credited_tax: dict[int, int] = {}
     counted: dict[int, set[str]] = {}
-    for invoice_id, rates in by_invoice.items():
-        for rate, amount in rates.items():
-            net[rate] = net.get(rate, 0) + amount
-            charged[rate] = charged.get(rate, 0) + apply_basis_points(amount, rate)
-            counted.setdefault(rate, set()).add(invoice_id)
+    withdrawn: dict[int, set[str]] = {}
+    for row in charged_rows:
+        rate = row.integer("rate")
+        net[rate] = net.get(rate, 0) + row.integer("amount")
+        charged[rate] = charged.get(rate, 0) + row.integer("tax")
+        documents = counted.setdefault(rate, set())
+        if row.text("event") == "issue":
+            documents.add(row.text("invoice_id"))
+        elif row.text("event") == "void":
+            withdrawn.setdefault(rate, set()).add(row.text("invoice_id"))
     for row in credited_rows:
         invoice_id = row.text("invoice_id")
-        carried = by_invoice.get(invoice_id)
-        if not carried:
-            continue
+        carried = {
+            line.integer("rate"): line.integer("amount")
+            for line in store.query_all(
+                "SELECT tax_rate_bp AS rate,sum(amount_cents) AS amount FROM invoice_lines"
+                " WHERE invoice_id=? GROUP BY tax_rate_bp",
+                (invoice_id,),
+            )
+        }
         ranked = sorted((-amount, rate) for rate, amount in carried.items())
         order = [rate for _, rate in ranked]
         weights = [carried[rate] for rate in order]
         if sum(weights) == 0:
             weights = [1] * len(order)
+        sign = -1 if row.integer("amount") < 0 else 1
         for rate, gross, tax in zip(
             order,
-            allocate(row.integer("amount"), weights),
-            allocate(row.integer("tax"), weights),
+            allocate(abs(row.integer("amount")), weights),
+            allocate(abs(row.integer("tax")), weights),
             strict=True,
         ):
-            credited[rate] = credited.get(rate, 0) + gross
-            credited_tax[rate] = credited_tax.get(rate, 0) + tax
-            counted.setdefault(rate, set()).add(invoice_id)
+            credited[rate] = credited.get(rate, 0) + sign * gross
+            credited_tax[rate] = credited_tax.get(rate, 0) + sign * tax
+            counted.setdefault(rate, set())
     rows = [
         RateTax(
             rate_bp=rate,
-            invoices=len(counted[rate]),
+            invoices=len(counted[rate]) - len(withdrawn.get(rate, set())),
             net_cents=net.get(rate, 0),
             charged_cents=charged.get(rate, 0),
             credited_cents=credited.get(rate, 0),

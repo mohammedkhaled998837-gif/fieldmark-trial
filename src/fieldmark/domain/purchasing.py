@@ -19,7 +19,7 @@ from fieldmark.domain.reporting.reorder import reorder_list
 from fieldmark.domain.reporting.window import window
 from fieldmark.domain.validation import (
     check_integer,
-    check_iso_date,
+    event_day,
     normalise_code,
     optional_text,
     require_text,
@@ -341,10 +341,7 @@ class Purchasing:
     def mark_ordered(self, order_id: str, *, ordered_on: str | None = None) -> PurchaseOrder:
         """Send the order to the supplier."""
         self.order(order_id)
-        day = (
-            check_iso_date(ordered_on, field="ordered_on")
-            or local_day(self._store.clock.now(), self._store.zone).isoformat()
-        )
+        day = event_day(ordered_on, field="ordered_on", today=self._store.today())
         with self._store.mutate("purchase_order.sent", ENTITY, order_id, {"ordered_on": day}):
             # Read inside the write: two sends from one reading each passed and
             # the order went to the supplier twice under two dates.
@@ -414,8 +411,14 @@ class Purchasing:
         clean = require_text(reason, field="reason", maximum=200)
         with self._store.mutate("purchase_order.cancelled", ENTITY, order_id, {"reason": clean}):
             self._store.execute(
-                "UPDATE purchase_orders SET status = 'cancelled', note = ?, updated_at = ?"
+                "UPDATE purchase_orders SET status = 'cancelled', note = ?, "
+                "cancelled_at = ?, updated_at = ?"
                 " WHERE id = ?",
-                (clean, format_instant(self._store.clock.now()), order_id),
+                (
+                    clean,
+                    format_instant(self._store.clock.now()),
+                    format_instant(self._store.clock.now()),
+                    order_id,
+                ),
             )
         return self.order(order_id)

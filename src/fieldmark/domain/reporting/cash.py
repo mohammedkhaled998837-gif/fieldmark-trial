@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from fieldmark.clock import local_day
 from fieldmark.db.store import Store
-from fieldmark.domain.billing_reads import not_void_sql
+from fieldmark.domain.billing_reads import cash_sql
 from fieldmark.domain.sql import fill
 
 
@@ -34,8 +34,8 @@ def cash_by_month(store: Store, *, months: int = 6) -> list[MonthCash]:
     """The last ``months`` months that saw money move, newest first.
 
     A payment is counted on the day it was received and a refund on the day it
-    went back, which are the days the bank saw them. A void invoice is left out
-    of both, because the charge it took money against never stood.
+    went back, which are the days the bank saw them. A later withdrawal leaves both cash
+        movements intact.
     """
     if months <= 0:
         raise ValueError("months must be positive")
@@ -44,15 +44,15 @@ def cash_by_month(store: Store, *, months: int = 6) -> list[MonthCash]:
             "WITH moved AS ("
             " SELECT substr(p.received_on, 1, 7) AS month,"
             " coalesce(sum(p.amount_cents), 0) AS money_in, 0 AS money_out"
-            " FROM payments p JOIN invoices i ON i.id = p.invoice_id"
+            " FROM payment_events p JOIN invoices i ON i.id = p.invoice_id"
             " WHERE {not_void} GROUP BY month"
             " UNION ALL SELECT substr(r.paid_on, 1, 7) AS month, 0 AS money_in,"
             " coalesce(sum(r.amount_cents), 0) AS money_out"
-            " FROM refunds r JOIN invoices i ON i.id = r.invoice_id"
+            " FROM refund_events r JOIN invoices i ON i.id = r.invoice_id"
             " WHERE {not_void} GROUP BY month)"
             " SELECT month, sum(money_in) AS money_in, sum(money_out) AS money_out"
             " FROM moved GROUP BY month ORDER BY month DESC LIMIT ?",
-            not_void=not_void_sql(),
+            not_void=cash_sql(),
         ),
         (months,),
     )
@@ -91,15 +91,15 @@ def cash_by_method(store: Store, *, months: int = 6) -> list[MethodCash]:
         fill(
             "WITH moved AS ("
             " SELECT p.method AS method, coalesce(sum(p.amount_cents), 0) AS money_in,"
-            " 0 AS money_out FROM payments p JOIN invoices i ON i.id = p.invoice_id"
+            " 0 AS money_out FROM payment_events p JOIN invoices i ON i.id = p.invoice_id"
             " WHERE {not_void} AND substr(p.received_on, 1, 7) >= ? GROUP BY p.method"
             " UNION ALL SELECT r.method AS method, 0 AS money_in,"
             " coalesce(sum(r.amount_cents), 0) AS money_out"
-            " FROM refunds r JOIN invoices i ON i.id = r.invoice_id"
+            " FROM refund_events r JOIN invoices i ON i.id = r.invoice_id"
             " WHERE {not_void} AND substr(r.paid_on, 1, 7) >= ? GROUP BY r.method)"
             " SELECT method, sum(money_in) AS money_in, sum(money_out) AS money_out"
             " FROM moved GROUP BY method ORDER BY sum(money_in) DESC, method",
-            not_void=not_void_sql(),
+            not_void=cash_sql(),
         ),
         (months_ago(store, months), months_ago(store, months)),
     )
@@ -150,18 +150,18 @@ def cash_by_month_and_method(store: Store, *, months: int = 6) -> list[MonthMeth
             "WITH moved AS ("
             " SELECT substr(p.received_on, 1, 7) AS month, p.method AS method,"
             " coalesce(sum(p.amount_cents), 0) AS money_in, 0 AS money_out"
-            " FROM payments p JOIN invoices i ON i.id = p.invoice_id"
+            " FROM payment_events p JOIN invoices i ON i.id = p.invoice_id"
             " WHERE {not_void} AND substr(p.received_on, 1, 7) >= ?"
             " GROUP BY month, method"
             " UNION ALL SELECT substr(r.paid_on, 1, 7) AS month, r.method AS method,"
             " 0 AS money_in, coalesce(sum(r.amount_cents), 0) AS money_out"
-            " FROM refunds r JOIN invoices i ON i.id = r.invoice_id"
+            " FROM refund_events r JOIN invoices i ON i.id = r.invoice_id"
             " WHERE {not_void} AND substr(r.paid_on, 1, 7) >= ?"
             " GROUP BY month, method)"
             " SELECT month, method, sum(money_in) AS money_in, sum(money_out) AS money_out"
             " FROM moved GROUP BY month, method"
             " ORDER BY month DESC, sum(money_in) DESC, method",
-            not_void=not_void_sql(),
+            not_void=cash_sql(),
         ),
         (months_ago(store, months), months_ago(store, months)),
     )
@@ -205,20 +205,20 @@ def cash_by_customer(store: Store, *, months: int = 6) -> list[CustomerCash]:
             "WITH moved AS ("
             " SELECT c.code AS code, p.method AS method,"
             " coalesce(sum(p.amount_cents), 0) AS money_in, 0 AS money_out"
-            " FROM payments p JOIN invoices i ON i.id = p.invoice_id"
+            " FROM payment_events p JOIN invoices i ON i.id = p.invoice_id"
             " JOIN customers c ON c.id = i.customer_id"
             " WHERE {not_void} AND substr(p.received_on, 1, 7) >= ?"
             " GROUP BY c.code, p.method"
             " UNION ALL SELECT c.code AS code, r.method AS method, 0 AS money_in,"
             " coalesce(sum(r.amount_cents), 0) AS money_out"
-            " FROM refunds r JOIN invoices i ON i.id = r.invoice_id"
+            " FROM refund_events r JOIN invoices i ON i.id = r.invoice_id"
             " JOIN customers c ON c.id = i.customer_id"
             " WHERE {not_void} AND substr(r.paid_on, 1, 7) >= ?"
             " GROUP BY c.code, r.method)"
             " SELECT code, method, sum(money_in) AS money_in, sum(money_out) AS money_out"
             " FROM moved GROUP BY code, method"
             " ORDER BY sum(money_in) - sum(money_out) DESC, code, method",
-            not_void=not_void_sql(),
+            not_void=cash_sql(),
         ),
         (months_ago(store, months), months_ago(store, months)),
     )

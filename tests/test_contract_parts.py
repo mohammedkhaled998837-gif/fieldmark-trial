@@ -61,7 +61,7 @@ def test_parts_are_read_at_cost_against_what_the_contract_billed(
     lifecycle.complete(order.id, "replaced the motor")
     billing = BillingService(store)
     invoice = billing.invoice_work_order(order.id, number="IN-911")
-    billing.issue(invoice.id, issued_on="2026-03-01")
+    billing.issue(invoice.id, issued_on="2026-03-02")
 
     report = contract_parts(store, window=window(store, days=90))
 

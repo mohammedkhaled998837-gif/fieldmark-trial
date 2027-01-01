@@ -54,19 +54,21 @@ class PartFailureReport:
 def part_failures(store: Store, *, window: Window | None = None) -> PartFailureReport:
     """Read the shelf traffic and name the parts that keep going back."""
     rows = store.query_all(
-        "SELECT p.sku AS sku, p.name AS name, a.code AS asset_code, a.name AS asset_name,"
-        " count(*) AS fittings, sum(abs(m.quantity)) AS units,"
-        " sum(abs(m.quantity) * m.unit_cost_cents) AS cost,"
-        " min(substr(m.recorded_at, 1, 10)) AS first_fitted,"
-        " max(substr(m.recorded_at, 1, 10)) AS last_fitted"
-        " FROM stock_moves m"
-        " JOIN parts p ON p.id = m.part_id"
-        " JOIN work_orders w ON w.id = m.work_order_id"
-        " JOIN assets a ON a.id = w.asset_id"
-        " WHERE m.kind = 'issue' AND m.work_order_id IS NOT NULL AND w.asset_id IS NOT NULL"
-        " AND (? IS NULL OR (m.recorded_at >= ? AND m.recorded_at < ?))"
-        " GROUP BY p.id, a.id HAVING count(*) > 1"
-        " ORDER BY sum(abs(m.quantity) * m.unit_cost_cents) DESC, p.sku, a.code",
+        """WITH usage AS (
+           SELECT m.*, CASE WHEN m.kind='issue' AND c.id IS NULL THEN
+                  desk_day(m.recorded_at) END AS fitted
+           FROM stock_moves m LEFT JOIN corrections c ON c.move_id=m.id
+           WHERE m.kind IN ('issue','return') AND m.work_order_id IS NOT NULL
+           AND (? IS NULL OR (m.recorded_at>=? AND m.recorded_at<?))
+         )
+         SELECT p.sku,p.name,a.code AS asset_code,a.name AS asset_name,
+           count(m.fitted) AS fittings,sum(-m.quantity) AS units,
+           sum(-m.quantity*m.unit_cost_cents) AS cost,
+           min(m.fitted) AS first_fitted,max(m.fitted) AS last_fitted
+         FROM usage m JOIN parts p ON p.id=m.part_id
+         JOIN work_orders w ON w.id=m.work_order_id JOIN assets a ON a.id=w.asset_id
+         GROUP BY p.id,a.id HAVING count(m.fitted)>1
+         ORDER BY cost DESC,p.sku,a.code""",
         (
             None if window is None else window.since,
             *(instants(store, window.start, window.end) if window is not None else (None, None)),

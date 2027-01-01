@@ -7,6 +7,7 @@ from dataclasses import asdict
 import click
 
 from fieldmark.cli.context import CliContext
+from fieldmark.cli.desk_text import change_text, entry_text
 from fieldmark.cli.options import parse_moment
 from fieldmark.cli.output import emit_record
 from fieldmark.cli.resolve import technician as resolve_technician
@@ -62,10 +63,94 @@ def value(context: CliContext, reference: str) -> int:
     """What the billable hours on a job come to."""
     store = context.store()
     job = resolve_workorder(store, reference)
-    total = WorkOrderLabour(store).value_cents(job.id)
+    from fieldmark.domain.billing import BillingService
+
+    lines, _ = BillingService(store).job_lines(job)
+    total = sum(line[4] for line in lines if line[0] == "labour")
     emit_record(
         context,
         data={"work_order": job.code, "labour_value_cents": total},
         sentence=f"{job.code} labour is worth {format_money(total)}",
     )
     return 0
+
+
+@group.command("entries")
+@click.argument("reference")
+@click.pass_obj
+def entries(context: CliContext, reference: str) -> int:
+    """List the ids, current values and correction history of a job."""
+    from fieldmark.domain.corrections import history
+    from fieldmark.domain.inventory import InventoryRepository
+
+    store = context.store()
+    job = resolve_workorder(store, reference)
+    data = {
+        "hours": [asdict(e) for e in WorkOrderLabour(store).entries(job.id)],
+        "parts": [asdict(e) for e in InventoryRepository(store).reservations_for(job.id)],
+        "corrections": history(store, job=job.id),
+    }
+    lines = [entry_text(store, item) for item in data["hours"] + data["parts"]]
+    lines.extend(change_text(store, item) for item in data["corrections"])
+    emit_record(context, data=data, sentence="\n".join(lines) or "No entries")
+    return 0
+
+
+def _result(context: CliContext, data: dict[str, object]) -> int:
+    sentence = change_text(context.store(), data)
+    emit_record(context, data=data, sentence=sentence)
+    return 0
+
+
+@group.command("correct-hours")
+@click.argument("reference")
+@click.argument("entry")
+@click.option("--from", "started")
+@click.option("--to", "ended")
+@click.option("--rate")
+@click.option("--billable/--unbillable", default=None)
+@click.option("--reason", required=True)
+@click.pass_obj
+def correct_hours(
+    context: CliContext,
+    reference: str,
+    entry: str,
+    started: str | None,
+    ended: str | None,
+    rate: str | None,
+    billable: bool | None,
+    reason: str,
+) -> int:
+    """Correct a recorded stint, keeping the first entry."""
+    from fieldmark.domain.corrections import Corrections
+
+    store = context.store(write=True)
+    job = resolve_workorder(store, reference)
+    return _result(
+        context,
+        Corrections(store, job.id).correct_hours(
+            entry,
+            start=parse_moment(started) if started is not None else None,
+            end=parse_moment(ended) if ended is not None else None,
+            rate=parse_cents(rate, field="rate") if rate is not None else None,
+            billable=billable,
+            reason=reason,
+        ),
+    )
+
+
+@group.command("correct-part")
+@click.argument("reference")
+@click.argument("entry")
+@click.option("--quantity", type=click.IntRange(min=0), required=True)
+@click.option("--reason", required=True)
+@click.pass_obj
+def correct_part(
+    context: CliContext, reference: str, entry: str, quantity: int, reason: str
+) -> int:
+    """Set the number fitted and move the difference on the original shelf."""
+    from fieldmark.domain.corrections import Corrections
+
+    store = context.store(write=True)
+    job = resolve_workorder(store, reference)
+    return _result(context, Corrections(store, job.id).correct_part(entry, quantity, reason))

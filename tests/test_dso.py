@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from tests.desk_day import advance_to
 from tests.support import _issued
 
 
@@ -14,8 +15,10 @@ def test_the_days_to_pay_are_weighted_by_what_each_invoice_was_worth(
     from tests.support import _pay
 
     billing, quick = _issued(store, account, site, contract, code="WO-D1", technician_code="T-D1")
+    advance_to(store, "2026-03-12")
     _pay(billing, quick, amount=quick.total_cents, day="2026-03-12")
     billing, slow = _issued(store, account, site, contract, code="WO-D2", technician_code="T-D2")
+    advance_to(store, "2026-05-01")
     _pay(billing, slow, amount=slow.total_cents, day="2026-05-01")
 
     status, out, err = run("--json", "report", "days-to-pay", "--days", "365")

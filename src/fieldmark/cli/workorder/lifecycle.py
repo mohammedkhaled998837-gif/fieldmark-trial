@@ -27,6 +27,17 @@ def _move(context: CliContext, reference: str, action: str, note: str | None = N
         "reopen": lambda: lifecycle.reopen(job.id, reason=note or ""),
         "invoiced": lambda: lifecycle.mark_invoiced(job.id),
     }
+    if action == "complete":
+        for row in store.query_all(
+            "SELECT id FROM part_reservations WHERE status='held' AND work_order_id=?", (job.id,)
+        ):
+            ref = row.text("id")
+            click.echo(
+                f"Still reserved and unbilled. Use stock release {ref} or "
+                f"workorder reopen {reference} --reason fitting, then stock issue {ref} "
+                f"and workorder complete {reference} --note fitted",
+                err=True,
+            )
     updated = moves[action]()
     emit_record(context, data=asdict(updated), sentence=f"{updated.code} is now {updated.status}")
     return 0

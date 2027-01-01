@@ -12,8 +12,7 @@ from datetime import timedelta
 
 from fieldmark.clock import local_day
 from fieldmark.db.store import Store
-from fieldmark.domain.billing_reads import balance_sql
-from fieldmark.domain.reporting.money import _live
+from fieldmark.domain.reporting.money import debt_items
 
 
 @dataclass(frozen=True)
@@ -66,31 +65,19 @@ def outlook(store: Store, *, days: int = 30) -> Outlook:
         raise ValueError("an outlook needs some days")
     today = local_day(store.clock.now(), store.zone)
     last = today + timedelta(days=days)
-    statement = balance_sql(
-        _live(
-            "SELECT i.number AS reference, i.due_on AS due_on,"
-            " c.code AS party, {balance} AS outstanding FROM invoices i"
-            " JOIN customers c ON c.id = i.customer_id"
-            " WHERE {live} AND i.due_on IS NOT NULL"
-            " AND i.due_on BETWEEN ? AND ?"
-        ),
-        as_of=today.isoformat(),
-    )
-    # The balance rule fills its own placeholders with the day it is read as of,
-    # so the count comes from the statement rather than from a list somebody has
-    # to keep in step with it. The two day bounds are the last two.
-    bounds = (today.isoformat(), last.isoformat())
-    due = store.query_all(statement, (today.isoformat(),) * (statement.count("?") - 2) + bounds)
+    parties = {
+        row.text("id"): row.text("code") for row in store.query_all("SELECT id,code FROM customers")
+    }
     rows = [
         OutlookLine(
             kind="in",
-            reference=row.text("reference"),
-            party=row.text("party"),
-            expected_on=row.text("due_on"),
-            amount_cents=row.integer("outstanding"),
+            reference=item.number,
+            party=parties[item.customer_id],
+            expected_on=item.due_on,
+            amount_cents=item.outstanding_cents,
         )
-        for row in due
-        if row.integer("outstanding") > 0
+        for item in debt_items(store, today)
+        if today.isoformat() <= item.due_on <= last.isoformat()
     ]
     for order in open_orders(store, as_of=today).rows:
         if order.expected_on is None:

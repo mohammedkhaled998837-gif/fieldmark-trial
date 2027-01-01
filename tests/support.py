@@ -8,7 +8,8 @@ needs two invoices calls the builder twice.
 from __future__ import annotations
 
 import itertools
-from datetime import datetime, timezone
+from contextlib import contextmanager
+from datetime import datetime
 
 UTC_DAY = "2026-03-02"
 
@@ -18,6 +19,19 @@ SERIAL = itertools.count(1)
 
 #: The moves a manager can make on an invoice, in any order.
 BOOK_OPS = ("pay", "credit", "reverse", "void")
+
+
+@contextmanager
+def work_day(store, day):
+    """Set up historical work before returning to the collection desk."""
+    from fieldmark.clock import FrozenClock
+
+    current = store.clock
+    try:
+        store.clock = FrozenClock(datetime.fromisoformat(day + "T12:00:00+00:00"))
+        yield
+    finally:
+        store.clock = current
 
 
 def _invoice(
@@ -41,13 +55,12 @@ def _invoice(
     lifecycle.start(order.id)
     if part:
         _issue_a_part(store, order.id)
-    from datetime import datetime, timezone
 
     WorkOrderLabour(store).add(
         work_order_id=order.id,
         technician_id=technician.id,
-        started_at=datetime(2026, 3, 2, 9, tzinfo=timezone.utc),
-        ended_at=datetime(2026, 3, 2, 11, tzinfo=timezone.utc),
+        started_at=store.clock.now().replace(hour=9, minute=0, second=0, microsecond=0),
+        ended_at=store.clock.now().replace(hour=11, minute=0, second=0, microsecond=0),
         rate_cents=8_500,
         billable=True,
     )
@@ -95,9 +108,10 @@ def _issued(
     technician = TechnicianRepository(store).create(
         code=technician_code, name=f"Technician {technician_code}"
     )
-    billing, invoice = _invoice(
-        store, account, site, contract, technician, code=code, part=part, tax=tax
-    )
+    with work_day(store, min(issued_on, UTC_DAY)):
+        billing, invoice = _invoice(
+            store, account, site, contract, technician, code=code, part=part, tax=tax
+        )
     billing.issue(invoice.id, issued_on=issued_on)
     return billing, invoice
 
@@ -162,15 +176,15 @@ def _booked_job(store, account, site, contract, technician, *, code: str):
         kind="corrective",
         priority="high",
         summary="Chiller tripped",
-        reported_at=datetime(2026, 3, 2, 9, tzinfo=timezone.utc),
+        reported_at=store.clock.now().replace(hour=9, minute=0, second=0, microsecond=0),
     )
     lifecycle = WorkOrderLifecycle(store)
     lifecycle.start(order.id)
     WorkOrderLabour(store).add(
         work_order_id=order.id,
         technician_id=technician.id,
-        started_at=datetime(2026, 3, 2, 9, tzinfo=timezone.utc),
-        ended_at=datetime(2026, 3, 2, 11, tzinfo=timezone.utc),
+        started_at=store.clock.now().replace(hour=9, minute=0, second=0, microsecond=0),
+        ended_at=store.clock.now().replace(hour=11, minute=0, second=0, microsecond=0),
         rate_cents=8_500,
         billable=True,
     )

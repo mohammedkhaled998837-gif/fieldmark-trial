@@ -18,10 +18,9 @@ F = TypeVar("F")
 
 def parse_day(text: str) -> date:
     """A day written as YYYY-MM-DD, refused in the same words wherever it is read."""
-    try:
-        return date.fromisoformat(text)
-    except ValueError as error:
-        raise ValidationError("a day is written as YYYY-MM-DD", field="on", value=text) from error
+    from fieldmark.cli.options import parse_day as read_day
+
+    return read_day(text, field="on")
 
 
 def day(store: Store, on_date: str | None) -> date:

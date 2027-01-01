@@ -12,12 +12,13 @@ contract already carries.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from typing import TYPE_CHECKING
 
-from fieldmark.clock import format_instant
 from fieldmark.db.store import Store
 from fieldmark.domain.contract_terms import PRIORITIES, periods_between
+from fieldmark.domain.terms import schedule
 from fieldmark.domain.validation import check_choice, check_integer, check_iso_date
 from fieldmark.errors import ConflictError, NotFoundError, ValidationError
 
@@ -135,6 +136,8 @@ class ContractEdits:
         end = check_iso_date(last, field="to")
         if start is None or end is None:
             raise ValidationError("a date range needs both ends", field="from")
+        if start > end:
+            raise ValidationError("Use --from on or before --to")
         first_day = max(date.fromisoformat(start), contract.start_date)
         last_day = min(date.fromisoformat(last), contract.end_date)
         if last_day < first_day:
@@ -147,15 +150,7 @@ class ContractEdits:
         )
 
     def reprice(self, contract_id: str, *, price_cents: int, from_day: str) -> Contract:
-        """Change the fee from a day, once the book has been billed up to it.
-
-        The fee is read off the contract each time a period is billed, so a
-        change today would quietly reprice every period still unbilled behind
-        it as well as the ones ahead. A period already billed cannot be touched
-        either. The change is therefore allowed only from the day the book has
-        been billed up to: everything before it is on a bill, everything from it
-        is not.
-        """
+        """Schedule a fee at a period boundary, preserving every earlier price."""
         with self._store.transaction():
             # The contract, the periods already billed and the change itself
             # are one transaction: the check that the contract is still open
@@ -207,26 +202,10 @@ class ContractEdits:
                     id=contract_id,
                     billed_to=max(ahead).isoformat(),
                 )
-            behind = [
-                period
-                for period in periods_between(
-                    contract.start_date, contract.billing_cadence, contract.start_date, first
-                )
-                if period[1] <= first and period not in billed
-            ]
-            if behind:
-                raise ConflictError(
-                    "a period before that day is still unbilled: bill it first",
-                    id=contract_id,
-                    unbilled_from=behind[0][0].isoformat(),
-                )
             with self._store.mutate(
                 "contract.repriced", ENTITY, contract_id, {"from": start, "price": price}
             ):
                 # Asked inside the write, for the reason the cadence is.
                 self.require_open(contract_id, "take a new price")
-                self._store.execute(
-                    "UPDATE service_contracts SET price_cents = ?, updated_at = ? WHERE id = ?",
-                    (price, format_instant(self._store.clock.now()), contract_id),
-                )
-            return self.get(contract_id)
+                schedule(self._store, contract_id, "fee", start, contract.price_cents, price)
+            return replace(contract, price_cents=price)

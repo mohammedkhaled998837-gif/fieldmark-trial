@@ -1,6 +1,27 @@
 ## [Unreleased]
 
+## [0.105.0] - 2027-01-01
+
 ### Added
+
+- The desk can reverse a mistaken payment or refund by entry ID, with a reason and day. The original stays visible and the reversal reduces the same cash category on its own day.
+- Stock, contract and technician records show the next scheduled price or rate and when it starts.
+- Job entries and corrections show the work, before and after values, tax and balance in plain text.
+
+- The desk can inspect the entries on a job, correct time or fitted quantities with a reason and see the difference on a sent bill. Returned parts go back on the shelf and excess payments stay on the account.
+- Reports and CSV windows accept closing days. Part prices, contract fees and technician costs can take effect on a later day.
+- Revenue by customer includes cash returned. After a paid correction, invoice refund --for-void records a full return before withdrawal.
+
+### Fixed
+
+- Matching payments and refunds name the earlier bill and day. A clerk can confirm a separate transaction.
+- Credits on paid bills release excess cash for the customer. Earlier credits still count against the limit.
+- A job invoice cannot be issued before completion. Advance contract billing is unchanged.
+
+- A full credit now clears earnings as well as tax. The earnings page shows the tax in the credit separately, so it comes off the tax bill only once.
+- Voiding a bill releases the job for billing again. Corrections, withdrawals and credit reversals carry their own days so a later change leaves an earlier filing intact.
+- Unbilled parts use the selling price and agreed markup. Completing a job points out reservations still held.
+- The desk rejects future movements, reversed windows and dates outside YYYY-MM-DD. Historical cover and capacity follow the term or status on the day.
 
 ## [0.104.0] - 2026-12-30
 

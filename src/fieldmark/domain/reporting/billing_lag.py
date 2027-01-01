@@ -71,13 +71,14 @@ def billing_lag(store: Store, *, days: int = 365, until: date | None = None) -> 
     start = end - timedelta(days=days - 1)
     rows = store.query_all(
         fill(
-            "WITH billed AS (SELECT DISTINCT l.work_order_id AS job, i.issued_on AS issued"
+            "WITH billed AS (SELECT DISTINCT l.work_order_id AS job,i.id AS invoice_id, "
+            "i.issued_on AS issued"
             " FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id"
             " WHERE l.work_order_id IS NOT NULL AND i.issued_on IS NOT NULL"
             " AND {not_void})"
             " SELECT w.id AS job, w.completed_at AS completed_at, b.issued AS issued,"
             " (SELECT coalesce(sum(l2.amount_cents), 0) FROM invoice_lines l2"
-            " WHERE l2.work_order_id = w.id) AS value"
+            " WHERE l2.work_order_id = w.id AND l2.invoice_id=b.invoice_id) AS value"
             " FROM billed b JOIN work_orders w ON w.id = b.job"
             " WHERE w.completed_at IS NOT NULL"
             " AND w.completed_at >= ? AND w.completed_at < ?",

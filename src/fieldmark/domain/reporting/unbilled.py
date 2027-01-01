@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from fieldmark.db.store import Store
-from fieldmark.domain.reporting.money import job_cost
+from fieldmark.domain.billing import BillingService
 from fieldmark.domain.reporting.window import Window, day_of
 
 
@@ -87,8 +87,7 @@ def unbilled_jobs(store: Store, *, window: Window) -> UnbilledReport:
     """Jobs closed in the window that no live invoice has billed for.
 
     The work is done and the customer has had it; the only thing missing is the
-    bill. A job credited back to nothing counts here too, because a credit that
-    wipes a bill leaves the work unpaid in exactly the same way.
+    bill. A standing bill still counts after a credit.
     """
     from fieldmark.domain.customers import CustomerRepository
     from fieldmark.domain.inventory_types import CLOSED_WORK_ORDERS
@@ -102,16 +101,21 @@ def unbilled_jobs(store: Store, *, window: Window) -> UnbilledReport:
         closed_on = day_of(store, order.completed_at)
         if not closed_on or not (window.since <= closed_on <= window.until):
             continue
-        costed = job_cost(store, order.id)
-        if costed.billed_cents > 0:
+        if store.count(
+            "SELECT count(*) FROM invoice_lines l JOIN invoices i ON i.id=l.invoice_id "
+            "WHERE l.work_order_id=? AND i.issued_on<=? AND (i.voided_at IS NULL OR "
+            "desk_day(i.voided_at)>?)",
+            (order.id, window.until, window.until),
+        ):
             continue
+        lines, _ = BillingService(store).job_lines(order)
         rows.append(
             UnbilledJob(
-                code=costed.code,
+                code=order.code,
                 customer_code=customers.get(order.customer_id, order.customer_id),
                 closed_on=closed_on,
-                labour_value_cents=costed.labour_value_cents,
-                parts_cost_cents=costed.parts_cost_cents,
+                labour_value_cents=sum(line[4] for line in lines if line[0] == "labour"),
+                parts_cost_cents=sum(line[4] for line in lines if line[0] == "parts"),
             )
         )
     rows.sort(key=lambda row: (row.closed_on, row.code))

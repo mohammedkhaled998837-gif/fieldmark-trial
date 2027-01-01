@@ -77,7 +77,7 @@ def supplier_spend(store: Store, *, window: Window | None = None) -> SupplierRep
         statement,
         parameters,
         window,
-        column="coalesce(o.ordered_on, substr(o.created_at, 1, 10))",
+        column="coalesce(o.ordered_on, desk_day(o.created_at))",
     )
     statement += " GROUP BY s.id, s.code, s.name ORDER BY ordered DESC, s.code"
     open_rows = store.query_all(

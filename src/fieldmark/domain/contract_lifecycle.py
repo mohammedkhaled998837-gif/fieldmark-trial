@@ -11,7 +11,7 @@ from datetime import date
 
 from fieldmark.clock import format_instant, local_day
 from fieldmark.db.store import Store
-from fieldmark.domain.contract_terms import periods_between
+from fieldmark.domain.contract_terms import periods_between, uncovered
 from fieldmark.domain.contracts import Contract, ContractRepository
 from fieldmark.domain.validation import optional_text
 from fieldmark.errors import ConflictError
@@ -78,14 +78,12 @@ class ContractLifecycle:
         last = min(today, contract.end_date)
         if last < contract.start_date:
             return None
-        billed = {
-            start for start, _end in ContractRepository(self._store).billed_periods(contract.id)
-        }
+        billed = ContractRepository(self._store).billed_periods(contract.id)
         for start, end in periods_between(
             contract.start_date, contract.billing_cadence, contract.start_date, last
         ):
-            if end <= today and start not in billed:
-                return start
+            if end <= today and (gaps := uncovered(start, end, billed)):
+                return gaps[0][0]
         return None
 
     def _zone_of(self, contract: Contract) -> str:

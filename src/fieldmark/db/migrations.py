@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from fieldmark.clock import Clock, format_instant
+from fieldmark.clock import Clock, format_instant, local_day, parse_instant
 from fieldmark.db.schema import MIGRATIONS, SCHEMA_VERSION
 from fieldmark.errors import EnvironmentFailure
 
@@ -54,7 +54,7 @@ def existing_tables(connection: sqlite3.Connection) -> set[str]:
     return {str(row[0]) for row in rows}
 
 
-def upgrade(connection: sqlite3.Connection, clock: Clock) -> int:
+def upgrade(connection: sqlite3.Connection, clock: Clock, *, zone: str = "UTC") -> int:
     """Apply every pending migration in order, one transaction each.
 
     Returns the version the database is on afterwards. A database recorded as
@@ -78,6 +78,10 @@ def upgrade(connection: sqlite3.Connection, clock: Clock) -> int:
             database_version=version,
             supported_version=SCHEMA_VERSION,
         )
+    if version < 24:
+        connection.create_function(
+            "migration_day", 1, lambda value: local_day(parse_instant(value), zone).isoformat()
+        )
     for migration in MIGRATIONS:
         if migration.version <= version:
             continue
@@ -85,6 +89,10 @@ def upgrade(connection: sqlite3.Connection, clock: Clock) -> int:
         try:
             for statement in migration.statements:
                 connection.execute(statement)
+            if migration.version == 20:
+                # The original upgrade guessed the withdrawal date from the
+                # last edit. Leave it for the audit recovery in migration 24.
+                connection.execute("UPDATE invoices SET voided_at=NULL WHERE status='void'")
             connection.execute(
                 "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
                 (migration.version, migration.name, format_instant(clock.now())),

@@ -12,7 +12,8 @@ then found missing on the day.
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time
+from zoneinfo import ZoneInfo
 
 from fieldmark.clock import format_instant, local_day
 from fieldmark.db.store import Store
@@ -184,7 +185,7 @@ class InventoryRepository(InventoryReservations, InventoryCatalogue):
         recorded_at = format_instant(
             self._store.clock.now()
             if recorded_on is None
-            else datetime.combine(recorded_on, time(), tzinfo=timezone.utc)
+            else datetime.combine(recorded_on, time(), tzinfo=ZoneInfo(self._store.zone))
         )
         with self._store.write(ENTITY):
             # The job's state and the part still being on the catalogue are read

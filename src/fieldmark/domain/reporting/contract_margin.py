@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 
 from fieldmark.db.store import Store
 from fieldmark.domain.reporting.money import _live
-from fieldmark.domain.reporting.window import Window
+from fieldmark.domain.reporting.window import Window, instants
 
 
 @dataclass(frozen=True)
@@ -88,51 +88,60 @@ def contract_margins(store: Store, *, window: Window) -> ContractMarginReport:
             "WITH bill AS ("
             "  SELECT coalesce(l.contract_id, w.contract_id) AS contract_id,"
             "    coalesce(sum(l.amount_cents), 0) AS amount"
-            "  FROM invoice_lines l"
+            "  FROM charge_lines l"
             "  JOIN invoices i ON i.id = l.invoice_id"
             "  LEFT JOIN work_orders w ON w.id = l.work_order_id"
-            "  WHERE i.issued_on IS NOT NULL AND i.issued_on BETWEEN ? AND ?"
-            "  AND {live}"
+            "  WHERE l.issued_on IS NOT NULL AND l.issued_on BETWEEN ? AND ?"
+            " "
             "  GROUP BY coalesce(l.contract_id, w.contract_id)"
+            "), credits AS ("
+            " SELECT refs.contract_id,sum(c.amount_cents-c.tax_cents) AS amount"
+            " FROM credit_events c JOIN ("
+            " SELECT DISTINCT l.invoice_id,coalesce(l.contract_id,w.contract_id) AS contract_id"
+            " FROM invoice_lines l LEFT JOIN work_orders w ON w.id=l.work_order_id"
+            " ) refs ON refs.invoice_id=c.invoice_id WHERE c.issued_on BETWEEN ? AND ?"
+            " GROUP BY refs.contract_id"
             "), hand_cost AS ("
             "  SELECT w.contract_id AS contract_id,"
-            "    coalesce(sum(l.minutes * t.cost_rate_cents) / 60, 0) AS cost,"
+            "    coalesce(sum(l.minutes * l.cost_rate_cents) / 60, 0) AS cost,"
             "    count(DISTINCT w.id) AS jobs"
-            "  FROM work_order_labour l"
+            "  FROM labour_postings l"
             "  JOIN work_orders w ON w.id = l.work_order_id"
             "  JOIN technicians t ON t.id = l.technician_id"
-            "  WHERE w.contract_id IS NOT NULL AND l.billable = 1"
-            "  AND l.started_at BETWEEN ? AND ?"
+            "  WHERE w.contract_id IS NOT NULL"
+            "  AND l.started_at>=? AND l.started_at<?"
             "  GROUP BY w.contract_id"
             "), part_cost AS ("
             "  SELECT w.contract_id AS contract_id,"
-            "    coalesce(sum(abs(m.quantity) * p.unit_cost_cents), 0) AS cost"
+            "    coalesce(sum((-m.quantity) * m.unit_cost_cents), 0) AS cost"
             "  FROM stock_moves m"
             "  JOIN parts p ON p.id = m.part_id"
             "  JOIN work_orders w ON w.id = m.work_order_id"
-            "  WHERE w.contract_id IS NOT NULL AND m.kind = 'issue'"
-            "  AND m.recorded_at BETWEEN ? AND ?"
+            "  WHERE w.contract_id IS NOT NULL AND m.kind IN ('issue','return')"
+            "  AND m.recorded_at>=? AND m.recorded_at<?"
             "  GROUP BY w.contract_id"
             ") SELECT c.code AS code, cu.code AS customer_code,"
             " coalesce(lb.jobs, 0) AS jobs,"
-            " coalesce(b.amount, 0) AS billed,"
+            " coalesce(b.amount, 0)-coalesce(cr.amount,0) AS billed,"
             " coalesce(lb.cost, 0) AS labour_cost,"
             " coalesce(pt.cost, 0) AS parts_cost"
             " FROM service_contracts c"
             " JOIN customers cu ON cu.id = c.customer_id"
+            " LEFT JOIN credits cr ON cr.contract_id=c.id"
             " LEFT JOIN bill b ON b.contract_id = c.id"
             " LEFT JOIN hand_cost lb ON lb.contract_id = c.id"
             " LEFT JOIN part_cost pt ON pt.contract_id = c.id"
-            " WHERE b.contract_id IS NOT NULL OR lb.contract_id IS NOT NULL"
+            " WHERE cr.contract_id IS NOT NULL OR b.contract_id IS NOT NULL"
+            " OR lb.contract_id IS NOT NULL"
             " OR pt.contract_id IS NOT NULL"
         ),
         (
             window.start.isoformat(),
             window.end.isoformat(),
-            f"{window.start.isoformat()}T00:00:00",
-            f"{window.end.isoformat()}T23:59:59",
-            f"{window.start.isoformat()}T00:00:00",
-            f"{window.end.isoformat()}T23:59:59",
+            window.start.isoformat(),
+            window.end.isoformat(),
+            *instants(store, window.start, window.end),
+            *instants(store, window.start, window.end),
         ),
     )
     found = [

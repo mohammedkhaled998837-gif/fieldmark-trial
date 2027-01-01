@@ -13,10 +13,12 @@ not been finished on the machine yet.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 
 from fieldmark.clock import local_day, parse_instant
 from fieldmark.db.store import Store
 from fieldmark.domain.reporting.window import Window, day_of, instants
+from fieldmark.domain.terms import in_force
 
 
 @dataclass(frozen=True)
@@ -96,14 +98,16 @@ def contract_coverage(store: Store, *, window: Window) -> CoverageReport:
     already names it.
     """
     contracts = store.query_all(
-        "SELECT c.id AS id, c.code AS code, cu.code AS customer_code FROM service_contracts c"
+        "SELECT c.status,c.starts_on,c.ends_on,c.id AS id, c.code AS code, cu.code AS "
+        "customer_code FROM service_contracts c"
         " JOIN customers cu ON cu.id = c.customer_id"
-        " WHERE c.status = 'active' ORDER BY c.code"
+        " WHERE c.starts_on<=? AND c.ends_on>=? ORDER BY c.code",
+        (window.until, window.since),
     )
     visits = store.query_all(
         "SELECT o.asset_id AS asset_id, count(*) AS visits, max(o.completed_at) AS last_at"
         " FROM work_orders o"
-        " WHERE o.completed_at IS NOT NULL"
+        " WHERE o.asset_id IS NOT NULL AND o.completed_at IS NOT NULL"
         " AND o.completed_at >= ? AND o.completed_at < ?"
         " GROUP BY o.asset_id",
         instants(store, window.start, window.end),
@@ -114,6 +118,15 @@ def contract_coverage(store: Store, *, window: Window) -> CoverageReport:
     }
     found: list[ContractCoverage] = []
     for contract in contracts:
+        if not in_force(
+            store,
+            contract.text("id"),
+            min(window.end, date.fromisoformat(contract.text("ends_on"))),
+            contract.text("status"),
+            start=contract.text("starts_on"),
+            end=contract.text("ends_on"),
+        ):
+            continue
         machines = store.query_all(
             "SELECT a.id AS id, a.code AS code, a.name AS name, a.criticality AS criticality"
             " FROM contract_assets ca JOIN assets a ON a.id = ca.asset_id"

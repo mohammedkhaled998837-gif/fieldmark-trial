@@ -12,6 +12,7 @@ from datetime import date, timedelta
 
 from fieldmark.clock import day_bounds, local_day, parse_instant
 from fieldmark.db.store import Store
+from fieldmark.errors import ValidationError
 
 
 @dataclass(frozen=True)
@@ -20,6 +21,10 @@ class Window:
 
     start: date
     end: date
+
+    def __post_init__(self) -> None:
+        if self.end < self.start:
+            raise ValidationError("Use --since on or before --until", field="since")
 
     @property
     def since(self) -> str:
@@ -63,7 +68,7 @@ def instants(store: Store, start: date, end: date) -> tuple[str, str]:
     the work happens rather than midnights in UTC: a job reported at half past
     midnight in Cairo belongs to the day the manager just read.
     """
-    opens = day_bounds(start, store.zone)[0]
+    opens = "" if start == date.min else day_bounds(start, store.zone)[0]
     closes = day_bounds(end + timedelta(days=1), store.zone)[0]
     return opens, closes
 

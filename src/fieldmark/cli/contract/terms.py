@@ -9,6 +9,7 @@ import click
 from fieldmark.cli.context import CliContext
 from fieldmark.cli.contract import group
 from fieldmark.cli.contract.shared import located
+from fieldmark.cli.desk_text import future_text, next_term
 from fieldmark.cli.options import customer_option
 from fieldmark.cli.output import (
     emit_record,
@@ -130,6 +131,7 @@ def show(context: CliContext, customer_reference: str, reference: str) -> int:
     terms = ContractRepository(store).sla_terms(found.id)
     if context.json_output:
         payload = dict(asdict(found))
+        payload.update(next_term(store, found.id, "fee"))
         payload["sla_terms"] = [asdict(term) for term in terms]
         emit_record(context, data=payload, sentence="")
         return 0
@@ -141,7 +143,12 @@ def show(context: CliContext, customer_reference: str, reference: str) -> int:
         ],
         empty="no promises recorded",
     )
-    click.echo(render_record(dict(asdict(found))))
+    details = dict(asdict(found))
+    details["fee"] = format_money(details.pop("price_cents"))
+    click.echo(render_record(details))
+    next_price = next_term(store, found.id, "fee")
+    if next_price:
+        click.echo("Next fee " + future_text(next_price))
     click.echo("")
     click.echo(table)
     return 0
@@ -192,7 +199,7 @@ def reprice(
     price: str,
     from_day: str,
 ) -> int:
-    """Change a contract's fee from a day, once the book is billed up to it."""
+    """Schedule a fee from the start of an unbilled period."""
     store = context.store(write=True)
     found = located(store, customer_reference, reference)
     repriced = ContractRepository(store).reprice(
@@ -201,6 +208,6 @@ def reprice(
     emit_record(
         context,
         data=asdict(repriced),
-        sentence=f"{repriced.code} now bills {format_money(repriced.price_cents)} from {from_day}",
+        sentence=f"{repriced.code} bills {format_money(repriced.price_cents)} from {from_day}",
     )
     return 0

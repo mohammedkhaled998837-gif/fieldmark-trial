@@ -12,13 +12,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from fieldmark.db.store import Store
-from fieldmark.domain.billing_reads import (
-    LIVE_INVOICE_AS_OF_SQL,
-    balance_sql,
-    not_void_sql,
-)
-from fieldmark.domain.reporting.window import bounds, instants
-from fieldmark.domain.sql import fill
+from fieldmark.domain.reporting.window import bounds
 
 #: One row per customer. The balance column is the shared rule, never a copy of it.
 ACCOUNT_ROWS = """SELECT c.id AS customer_id, c.code AS code, c.name AS name,
@@ -26,14 +20,9 @@ ACCOUNT_ROWS = """SELECT c.id AS customer_id, c.code AS code, c.name AS name,
   WHERE s.customer_id = c.id AND s.status = 'active') AS contracts,
  (SELECT count(*) FROM work_orders o WHERE o.customer_id = c.id
   AND o.status NOT IN ('completed', 'invoiced', 'cancelled')) AS open_jobs,
- (SELECT coalesce(sum(i.total_cents), 0) FROM invoices i
-  WHERE i.customer_id = c.id AND {not_void}
-  AND i.issued_on BETWEEN ? AND ?) AS billed,
- (SELECT coalesce(sum({balance}), 0) FROM invoices i
-  WHERE i.customer_id = c.id AND {live_as_of}
-  AND i.issued_on <= ?) AS owed,
- (SELECT min(i.due_on) FROM invoices i
-  WHERE i.customer_id = c.id AND i.status IN ('issued', 'part_paid')) AS oldest_due
+ (SELECT coalesce(sum(i.total_cents), 0) FROM charges i
+  WHERE i.customer_id = c.id
+  AND i.issued_on BETWEEN ? AND ?) AS billed
  FROM customers c
  ORDER BY billed DESC, c.code"""
 
@@ -143,27 +132,15 @@ def account_report(store: Store, *, days: int = 365, until: date | None = None) 
     """
     start, end = bounds(store, days=days, until=until)
     as_of = end.isoformat()
-    closes = instants(store, end, end)[1]
-    rows = store.query_all(
-        balance_sql(
-            fill(
-                ACCOUNT_ROWS,
-                live_as_of=LIVE_INVOICE_AS_OF_SQL,
-                not_void=not_void_sql(),
-            ),
-            as_of=as_of,
-        ),
-        (
-            start.isoformat(),
-            as_of,
-            as_of,
-            as_of,
-            closes,
-            as_of,
-            closes,
-            as_of,
-        ),
-    )
+    from fieldmark.domain.reporting.money import debt_items
+
+    rows = store.query_all(ACCOUNT_ROWS, (start.isoformat(), as_of))
+    owed: dict[str, int] = {}
+    oldest: dict[str, str] = {}
+    for item in debt_items(store, end):
+        key = item.customer_id
+        owed[key] = owed.get(key, 0) + item.outstanding_cents
+        oldest[key] = min(oldest.get(key, item.due_on), item.due_on)
     return AccountReport(
         since=start.isoformat(),
         until=end.isoformat(),
@@ -175,8 +152,8 @@ def account_report(store: Store, *, days: int = 365, until: date | None = None) 
                 contracts=row.integer("contracts"),
                 open_jobs=row.integer("open_jobs"),
                 billed_cents=row.integer("billed"),
-                owed_cents=row.integer("owed"),
-                oldest_due_on=row.optional_text("oldest_due"),
+                owed_cents=owed.get(row.text("customer_id"), 0),
+                oldest_due_on=oldest.get(row.text("customer_id")),
             )
             for row in rows
         ],

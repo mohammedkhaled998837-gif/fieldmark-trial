@@ -126,14 +126,41 @@ class ContractCoverage:
         A job done inside the term stays covered when it is billed after the
         term has run out, so an expired agreement is read by its dates.
         """
+        from fieldmark.domain.terms import in_force
+
+        contract = self._contracts.get(contract_id)
+        if not in_force(
+            self._store,
+            contract.id,
+            day,
+            contract.status,
+            start=contract.starts_on,
+            end=contract.ends_on,
+        ):
+            return None
         row = self._store.query_one(
             "SELECT c.coverage FROM service_contracts c"
             " JOIN contract_assets a ON a.contract_id = c.id"
-            " WHERE c.id = ? AND a.asset_id = ? AND c.status IN ('active', 'expired')"
+            " WHERE c.id = ? AND a.asset_id = ?"
             " AND ? BETWEEN c.starts_on AND c.ends_on AND a.covered_from <= ?",
             (contract_id, asset_id, day.isoformat(), day.isoformat()),
         )
-        return row.text("coverage") if row else None
+        if row:
+            return row.text("coverage")
+        old = self._store.query_one(
+            """SELECT action,json_extract(detail,'$.covered_from') AS start FROM audit_log
+            WHERE entity_id=? AND action IN ('contract.asset_covered','contract.asset_uncovered')
+            AND json_extract(detail,'$.asset_id')=? AND desk_day(recorded_at)<=?
+            ORDER BY id DESC LIMIT 1""",
+            (contract_id, asset_id, day.isoformat()),
+        )
+        if (
+            old
+            and old.text("action") == "contract.asset_covered"
+            and old.text("start") <= day.isoformat()
+        ):
+            return contract.coverage
+        return None
 
     def covered_assets(self, contract_id: str) -> list[Asset]:
         """Every asset the contract covers."""

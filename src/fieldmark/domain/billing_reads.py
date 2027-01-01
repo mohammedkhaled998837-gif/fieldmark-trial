@@ -25,6 +25,16 @@ STATUSES = ("draft", "issued", "part_paid", "paid", "void")
 OPEN_STATUSES = ("issued", "part_paid")
 
 
+def cash_sql() -> str:
+    """Keep cash returned before a dated withdrawal. Flag undated orphans separately."""
+    return fill(
+        """({live} OR (i.voided_at IS NOT NULL AND
+        (SELECT coalesce(sum(amount_cents),0) FROM main.payment_events WHERE invoice_id=i.id)=
+        (SELECT coalesce(sum(amount_cents),0) FROM main.refund_events WHERE invoice_id=i.id)))""",
+        live=not_void_sql(),
+    )
+
+
 def not_void_sql(alias: str = "i") -> str:
     """The rule that a void invoice is out of the book entirely.
 
@@ -46,7 +56,7 @@ LIVE_CREDIT_SQL = "c.reversed_at IS NULL"
 
 #: What has been paid on an invoice, and what has been credited off it.
 PAID_CENTS_SQL = (
-    "coalesce((SELECT sum(p.amount_cents) FROM payments p WHERE p.invoice_id = i.id), 0)"
+    "coalesce((SELECT sum(p.amount_cents) FROM payment_events p WHERE p.invoice_id = i.id), 0)"
 )
 CREDITED_CENTS_SQL = fill(
     "coalesce((SELECT sum(c.amount_cents) FROM credit_notes c"
@@ -56,7 +66,7 @@ CREDITED_CENTS_SQL = fill(
 
 #: What has been handed back to the customer on an invoice.
 REFUNDED_CENTS_SQL = (
-    "coalesce((SELECT sum(r.amount_cents) FROM refunds r WHERE r.invoice_id = i.id), 0)"
+    "coalesce((SELECT sum(r.amount_cents) FROM refund_events r WHERE r.invoice_id = i.id), 0)"
 )
 
 #: What is still held on an invoice: money in, less money handed back. A credit
@@ -82,7 +92,13 @@ SETTLED_CENTS_SQL = fill(
 #: The balance rule, written once for SQL: total less payments less credit notes,
 #: never below zero. ``BillingService.outstanding_cents`` is the same rule in
 #: Python; every report that says "owed" reads this string so the two cannot drift.
-OUTSTANDING_CENTS_SQL = fill("max(0, i.total_cents - {settled})", settled=SETTLED_CENTS_SQL)
+ADJUSTMENT_SQL = (
+    "coalesce((SELECT sum(a.amount_cents+a.tax_cents) FROM corrections a WHERE "
+    "a.invoice_id=i.id),0)"
+)
+OUTSTANDING_CENTS_SQL = fill(
+    "max(0, i.total_cents + {change} - {settled})", change=ADJUSTMENT_SQL, settled=SETTLED_CENTS_SQL
+)
 
 
 #: The invoices that were money on a day: one that went out and had not been
@@ -104,11 +120,11 @@ LIVE_CREDIT_AS_OF_SQL = "(c.reversed_at IS NULL OR c.reversed_at >= ?)"
 #: the credits issued by then that still stand. A reversed note is not money on
 #: any day, so it is left out here as it is everywhere else.
 PAID_AS_OF_SQL = (
-    "coalesce((SELECT sum(p.amount_cents) FROM payments p"
+    "coalesce((SELECT sum(p.amount_cents) FROM payment_events p"
     " WHERE p.invoice_id = i.id AND p.received_on <= ?), 0)"
 )
 REFUNDED_AS_OF_SQL = (
-    "coalesce((SELECT sum(r.amount_cents) FROM refunds r"
+    "coalesce((SELECT sum(r.amount_cents) FROM refund_events r"
     " WHERE r.invoice_id = i.id AND r.paid_on <= ?), 0)"
 )
 
@@ -130,7 +146,11 @@ SETTLED_AS_OF_SQL = fill(
 
 #: The balance rule as it stood on a day, built from the dated settlement above
 #: so the money shown as paid and the money shown as owed can never disagree.
-OUTSTANDING_AS_OF_SQL = fill("max(0, i.total_cents - {settled})", settled=SETTLED_AS_OF_SQL)
+OUTSTANDING_AS_OF_SQL = fill(
+    "max(0, i.total_cents + coalesce((SELECT sum(a.amount_cents+a.tax_cents) FROM "
+    "corrections a WHERE a.invoice_id=i.id AND a.issued_on<=?),0) - {settled})",
+    settled=SETTLED_AS_OF_SQL,
+)
 
 
 def balance_sql(template: str, *, as_of: str | None = None) -> str:
@@ -170,6 +190,7 @@ class Payment:
     received_on: str
     method: str
     reference: str | None
+    reason: str | None = None
 
     @classmethod
     def from_row(cls, row: Row) -> Payment:
@@ -179,6 +200,7 @@ class Payment:
             received_on=row.text("received_on"),
             method=row.text("method"),
             reference=row.optional_text("reference"),
+            reason=row.optional_text("reason"),
         )
 
 
@@ -277,7 +299,7 @@ class InvoiceReads:
     def paid_cents(self, invoice_id: str) -> int:
         """How much of the invoice has been received."""
         return self._store.count(
-            "SELECT coalesce(sum(amount_cents), 0) FROM payments WHERE invoice_id = ?",
+            "SELECT coalesce(sum(amount_cents), 0) FROM payment_events WHERE invoice_id = ?",
             (invoice_id,),
         )
 
@@ -301,24 +323,39 @@ class InvoiceReads:
     def refunded_cents(self, invoice_id: str) -> int:
         """How much of the money received has been handed back."""
         return self._store.count(
-            "SELECT coalesce(sum(amount_cents), 0) FROM refunds WHERE invoice_id = ?",
+            "SELECT coalesce(sum(amount_cents), 0) FROM refund_events WHERE invoice_id = ?",
             (invoice_id,),
         )
 
     def refundable_cents(self, invoice_id: str) -> int:
-        """What could still be handed back: money in, less money already out.
-
-        The Python twin of ``REFUNDABLE_CENTS_SQL``. A credit note does not add
-        to it: crediting a bill that was wrong does not put money in the till,
-        so it cannot be the money a refund gives back.
-        """
-        return max(0, self.paid_cents(invoice_id) - self.refunded_cents(invoice_id))
+        """Cash still available. A paid correction releases only its excess."""
+        cash = self.net_paid_cents(invoice_id)
+        if self._store.count(
+            """WITH reductions(day,seq) AS (
+               SELECT issued_on,id FROM corrections WHERE invoice_id=? AND amount_cents<0
+               UNION ALL SELECT issued_on,NULL FROM credit_notes
+               WHERE invoice_id=? AND reversed_at IS NULL)
+            SELECT count(*) FROM reductions a JOIN invoices i ON i.id=?
+            WHERE (SELECT coalesce(sum(amount_cents),0) FROM payment_events WHERE invoice_id=i.id
+                 AND received_on<=a.day)
+             - (SELECT coalesce(sum(amount_cents),0) FROM refund_events WHERE invoice_id=i.id
+                 AND paid_on<a.day)
+             + (SELECT coalesce(sum(amount_cents),0) FROM credit_events
+                WHERE invoice_id=i.id AND issued_on<=a.day)
+             > i.total_cents+(SELECT coalesce(sum(b.amount_cents+b.tax_cents),0) FROM corrections b
+                WHERE b.invoice_id=i.id AND b.issued_on<=a.day AND (a.seq IS NULL OR
+                    b.id<=a.seq))""",
+            (invoice_id, invoice_id, invoice_id),
+        ):
+            return min(cash, self.excess(invoice_id))
+        return cash
 
     def refunds(self, invoice_id: str) -> list[Payment]:
         """The money handed back on one invoice, oldest first."""
         self.get(invoice_id)
         rows = self._store.query_all(
-            "SELECT id, amount_cents, paid_on AS received_on, method, reference FROM refunds"
+            "SELECT id, amount_cents, paid_on AS received_on, method, reference,reason FROM "
+            "refund_events"
             " WHERE invoice_id = ? ORDER BY paid_on",
             (invoice_id,),
         )
@@ -335,7 +372,42 @@ class InvoiceReads:
         invoice = self.get(invoice_id)
         if invoice.status == "void":
             return 0
-        return max(0, invoice.total_cents - self.settled_cents(invoice_id))
+        return max(0, self.adjusted_total(invoice_id) - self.settled_cents(invoice_id))
+
+    def claim_on(self, invoice_id: str, day: str) -> int:
+        """The gross claim after all postings up to this day."""
+        return self._store.count(
+            "SELECT sum(total_cents) FROM charges WHERE id=? AND issued_on<=?", (invoice_id, day)
+        )
+
+    def balance_on(self, invoice_id: str, day: str) -> int:
+        """Claim less the cash and credits that stood on this business day."""
+        return self._store.count(
+            """SELECT max(0,?
+              -(SELECT coalesce(sum(amount_cents),0) FROM credit_events
+                WHERE invoice_id=? AND issued_on<=?)
+              -(SELECT coalesce(sum(amount_cents),0) FROM payment_events
+                WHERE invoice_id=? AND received_on<=?)
+              +(SELECT coalesce(sum(amount_cents),0) FROM refund_events
+                WHERE invoice_id=? AND paid_on<=?))""",
+            (self.claim_on(invoice_id, day), invoice_id, day, invoice_id, day, invoice_id, day),
+        )
+
+    def adjusted_total(self, invoice_id: str) -> int:
+        return self._store.count(
+            fill(
+                "SELECT i.total_cents+{change} FROM invoices i WHERE i.id=?", change=ADJUSTMENT_SQL
+            ),
+            (invoice_id,),
+        )
+
+    def excess(self, invoice_id: str) -> int:
+        return max(0, self.settled_cents(invoice_id) - self.adjusted_total(invoice_id))
+
+    def sync_status(self, invoice_id: str) -> None:
+        total = self.adjusted_total(invoice_id)
+        status = status_for_balance(total, self.outstanding_cents(invoice_id))
+        self._store.execute("UPDATE invoices SET status=? WHERE id=?", (status, invoice_id))
 
     def find_credit(self, number: str) -> CreditNote | None:
         """One credit note by its number, if the book has it."""
@@ -372,20 +444,11 @@ class InvoiceReads:
     def payments(self, invoice_id: str) -> list[Payment]:
         self.get(invoice_id)
         rows = self._store.query_all(
-            "SELECT id, amount_cents, received_on, method, reference FROM payments"
+            "SELECT id, amount_cents, received_on, method, reference,reason FROM payment_events"
             " WHERE invoice_id = ? ORDER BY received_on",
             (invoice_id,),
         )
-        return [
-            Payment(
-                id=row.text("id"),
-                amount_cents=row.integer("amount_cents"),
-                received_on=row.text("received_on"),
-                method=row.text("method"),
-                reference=row.optional_text("reference"),
-            )
-            for row in rows
-        ]
+        return [Payment.from_row(row) for row in rows]
 
     def get(self, invoice_id: str) -> Invoice:
         row = self._store.query_one("SELECT * FROM invoices WHERE id = ?", (invoice_id,))

@@ -45,6 +45,7 @@ from fieldmark.cli import technician as technician_commands
 from fieldmark.cli import workorder as workorder_commands
 from fieldmark.cli.context import CliContext
 from fieldmark.cli.output import emit_error, finish_document, start_document
+from fieldmark.cli.periods import period_options
 from fieldmark.config import Settings
 from fieldmark.errors import EXIT_UNUSABLE, FieldmarkError
 from fieldmark.telemetry import METRICS, configure_error_tracking, configure_logging
@@ -109,6 +110,8 @@ def cli(
 
 
 cli.add_command(health_commands.init)
+period_options(report_commands.group)
+period_options(export_commands.group)
 cli.add_command(health_commands.healthcheck)
 cli.add_command(health_commands.metrics)
 cli.add_command(maintenance_commands.backup)

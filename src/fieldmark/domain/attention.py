@@ -54,9 +54,9 @@ class Attention:
             "SELECT code, resolution_due_at, priority FROM work_orders"
             " WHERE status NOT IN ('completed', 'cancelled', 'invoiced')"
             " AND resolution_due_at IS NOT NULL"
-            " AND resolution_due_at >= ? AND resolution_due_at < ?"
+            " AND resolution_due_at < ?"
             " ORDER BY resolution_due_at",
-            (day_bounds(today, self._store.zone)[0], day_bounds(horizon, self._store.zone)[1]),
+            (day_bounds(horizon, self._store.zone)[1],),
         )
         return [
             Item(
@@ -79,10 +79,10 @@ class Attention:
             " FROM maintenance_visits v"
             " JOIN work_orders w ON w.id = v.work_order_id"
             " JOIN assets a ON a.id = v.asset_id"
-            " WHERE v.due_on BETWEEN ? AND ?"
+            " WHERE v.due_on <= ?"
             " AND w.status NOT IN ('completed', 'cancelled', 'invoiced')"
             " ORDER BY v.due_on",
-            (today.isoformat(), horizon.isoformat()),
+            (horizon.isoformat(),),
         )
         return [
             Item(
@@ -101,9 +101,9 @@ class Attention:
         horizon = today + timedelta(days=within_days)
         rows = self._store.query_all(
             "SELECT code, ends_on, auto_renew, notice_days FROM service_contracts"
-            " WHERE status = 'active' AND ends_on BETWEEN ? AND ?"
+            " WHERE status = 'active' AND ends_on <= ?"
             " ORDER BY ends_on",
-            (today.isoformat(), horizon.isoformat()),
+            (horizon.isoformat(),),
         )
         items: list[Item] = []
         for row in rows:
@@ -178,8 +178,8 @@ class Attention:
         rows = self._store.query_all(
             "SELECT number, valid_until FROM quotes"
             " WHERE status IN ('draft', 'sent') AND valid_until IS NOT NULL"
-            " AND valid_until BETWEEN ? AND ? ORDER BY valid_until",
-            (today.isoformat(), horizon.isoformat()),
+            " AND valid_until <= ? ORDER BY valid_until",
+            (horizon.isoformat(),),
         )
         return [
             Item(

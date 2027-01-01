@@ -16,6 +16,7 @@ from datetime import date, timedelta
 from fieldmark.db.store import Store
 from fieldmark.domain.billing import BillingService
 from fieldmark.domain.contracts import ContractRepository
+from fieldmark.domain.terms import in_force
 from fieldmark.errors import FieldmarkError, ValidationError
 
 
@@ -74,22 +75,49 @@ class InvoiceRun:
         self._contracts = ContractRepository(store)
         self._billing = BillingService(store)
 
-    def _already_billed(self, number: str) -> bool:
-        """Whether an invoice with that number is already in the book."""
-        return self._billing.find_by_number(number) is not None
+    def _number(self, contract_id: str, code: str, first: date, last: date) -> tuple[str, bool]:
+        """Codes belong to an account. A number belongs to the entire book."""
+        suffix = 1
+        while True:
+            tail = first.strftime("-%Y%m") + (f"-{suffix}" if suffix > 1 else "")
+            number = code[: 24 - len(tail)] + tail
+            invoice = self._billing.find_by_number(number)
+            if invoice is None:
+                return number, False
+            if invoice.status != "void" and self._store.count(
+                """SELECT count(*) FROM invoice_periods WHERE invoice_id=? AND contract_id=?
+                AND period_start<=? AND period_end>?""",
+                (invoice.id, contract_id, last.isoformat(), first.isoformat()),
+            ):
+                return number, True
+            suffix += 1
 
     def run(self, *, month: str, customer_id: str | None = None) -> RunReport:
         """Bill the month for every contract in force, reporting each outcome."""
         first, last = month_bounds(month)
         contracts = [
             contract
-            for contract in self._contracts.list_by_status("active")
-            if customer_id is None or contract.customer_id == customer_id
+            for contract in self._contracts.list_all()
+            if (customer_id is None or contract.customer_id == customer_id)
+            and (
+                (contract.status == "active" and contract.start_date > last)
+                or (
+                    in_force(
+                        self._store,
+                        contract.id,
+                        min(last, contract.end_date),
+                        contract.status,
+                        start=contract.starts_on,
+                        end=contract.ends_on,
+                    )
+                    and contract.end_date >= first
+                )
+            )
         ]
         lines: list[RunLine] = []
         for contract in contracts:
-            number = f"{contract.code}-{month.replace('-', '')}"
-            if self._already_billed(number):
+            number, billed = self._number(contract.id, contract.code, first, last)
+            if billed:
                 lines.append(
                     RunLine(contract.code, "skipped", number, 0, "already billed for this month")
                 )

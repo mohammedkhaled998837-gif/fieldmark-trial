@@ -7,11 +7,13 @@ year is visible at a glance.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 
+from fieldmark.db.rows import Row
 from fieldmark.db.store import Store
-from fieldmark.domain.billing_reads import LIVE_CREDIT_SQL, LIVE_INVOICE_SQL, not_void_sql
+from fieldmark.domain.billing_reads import cash_sql
 from fieldmark.domain.reporting.cash import months_ago
 from fieldmark.domain.sql import fill
 from fieldmark.money import allocate
@@ -45,45 +47,23 @@ def revenue_by_month(store: Store, *, months: int = 6) -> list[MonthRevenue]:
         raise ValueError("months must be positive")
     rows = store.query_all(
         fill(
-            "WITH months AS ("
-            " SELECT strftime('%Y-%m', i.issued_on) AS month FROM invoices i"
-            " WHERE {live} AND i.issued_on IS NOT NULL"
-            " UNION SELECT substr(c.issued_on, 1, 7) FROM credit_notes c"
-            " JOIN invoices i ON i.id = c.invoice_id"
-            " WHERE {live} AND {live_credit}"
-            " UNION SELECT substr(p.received_on, 1, 7) FROM payments p"
-            " JOIN invoices i ON i.id = p.invoice_id WHERE {not_void}"
-            " UNION SELECT substr(r.paid_on, 1, 7) FROM refunds r"
-            " JOIN invoices i ON i.id = r.invoice_id WHERE {not_void}),"
-            " billing_months AS ("
-            " SELECT strftime('%Y-%m', i.issued_on) AS month,"
-            " coalesce(sum(i.total_cents), 0) AS billed"
-            " FROM invoices i WHERE {live}"
-            " AND i.issued_on IS NOT NULL GROUP BY month),"
-            " credit_months AS ("
-            " SELECT substr(c.issued_on, 1, 7) AS month,"
-            " coalesce(sum(c.amount_cents), 0) AS credited"
-            " FROM credit_notes c JOIN invoices i ON i.id = c.invoice_id"
-            " WHERE {live} AND {live_credit} GROUP BY month),"
-            " collected_months AS ("
-            " SELECT substr(p.received_on, 1, 7) AS month, coalesce(sum(p.amount_cents), 0) AS paid"
-            " FROM payments p JOIN invoices i ON i.id = p.invoice_id"
-            " WHERE {not_void} GROUP BY month),"
-            " refund_months AS ("
-            " SELECT substr(r.paid_on, 1, 7) AS month, coalesce(sum(r.amount_cents), 0) AS refunded"
-            " FROM refunds r JOIN invoices i ON i.id = r.invoice_id"
-            " WHERE {not_void} GROUP BY month)"
-            " SELECT m.month AS month, coalesce(b.billed, 0) AS billed,"
-            " coalesce(c.credited, 0) AS credited, coalesce(p.paid, 0) AS paid,"
-            " coalesce(r.refunded, 0) AS refunded FROM months m"
-            " LEFT JOIN billing_months b ON b.month = m.month"
-            " LEFT JOIN credit_months c ON c.month = m.month"
-            " LEFT JOIN collected_months p ON p.month = m.month"
-            " LEFT JOIN refund_months r ON r.month = m.month"
-            " ORDER BY m.month DESC LIMIT ?",
-            live=LIVE_INVOICE_SQL,
-            live_credit=LIVE_CREDIT_SQL,
-            not_void=not_void_sql(),
+            """WITH movements AS (
+      SELECT issued_on AS day,total_cents AS billed,0 AS credited,0 AS paid,0 AS refunded,
+          id AS source FROM charges
+      UNION ALL SELECT issued_on,0,amount_cents,0,0,invoice_id FROM credit_events
+      UNION ALL SELECT received_on,0,0,amount_cents,0,p.invoice_id
+        FROM payment_events p JOIN invoices
+          i ON
+          i.id=p.invoice_id WHERE {cash}
+      UNION ALL SELECT paid_on,0,0,0,amount_cents,r.invoice_id
+        FROM refund_events r JOIN invoices i ON
+          i.id=r.invoice_id WHERE {cash})
+      SELECT substr(day,1,7) AS month,sum(billed) AS billed,sum(credited) AS credited,
+       sum(paid) AS paid,sum(refunded) AS refunded FROM movements GROUP BY month HAVING
+           sum(billed)!=0 OR sum(credited)!=0 OR sum(paid)!=0 OR sum(refunded)!=0
+           OR count(DISTINCT source)>1 ORDER BY month
+           DESC LIMIT ?""",
+            cash=cash_sql(),
         ),
         (months,),
     )
@@ -108,6 +88,7 @@ class MonthEarned:
     invoiced_cents: int
     earned_cents: int
     credited_cents: int = 0
+    credited_tax_cents: int = 0
 
     @property
     def net_earned_cents(self) -> int:
@@ -118,7 +99,7 @@ class MonthEarned:
         is the month the correction reached the books, whichever month the
         invoice it corrects belongs to.
         """
-        return self.earned_cents - self.credited_cents
+        return self.earned_cents - (self.credited_cents - self.credited_tax_cents)
 
     @property
     def deferred_cents(self) -> int:
@@ -139,7 +120,12 @@ def _month_slices(first: date, last: date) -> list[tuple[str, int]]:
 
 
 def earned_by_month(
-    store: Store, *, months: int = 6, contract_id: str | None = None
+    store: Store,
+    *,
+    months: int = 6,
+    contract_id: str | None = None,
+    until: date | None = None,
+    customer_id: str | None = None,
 ) -> list[MonthEarned]:
     """What each month earned, as against what it billed.
 
@@ -157,58 +143,38 @@ def earned_by_month(
     if months <= 0:
         raise ValueError("months must be positive")
     rows = store.query_all(
-        fill(
-            "SELECT strftime('%Y-%m', i.issued_on) AS issued_month,"
-            " l.amount_cents AS amount, l.covers_from AS covers_from, l.covers_to AS covers_to"
-            " FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id"
-            " WHERE {live} AND i.issued_on IS NOT NULL{only_contract}",
-            live=LIVE_INVOICE_SQL,
-            only_contract=" AND l.contract_id = ?" if contract_id is not None else "",
-        ),
-        (contract_id,) if contract_id is not None else (),
+        """SELECT substr(l.issued_on,1,7) AS issued_month, l.amount_cents AS amount,
+           l.covers_from,l.covers_to FROM charge_lines l
+           LEFT JOIN work_orders w ON w.id=l.work_order_id
+           WHERE (? IS NULL OR l.customer_id=?) AND (? IS NULL OR coalesce(l.contract_id,
+           w.contract_id)=?)""",
+        (customer_id, customer_id, contract_id, contract_id),
     )
-    invoiced: dict[str, int] = {}
-    earned: dict[str, int] = {}
-    for row in rows:
-        amount = row.integer("amount")
-        month = row.text("issued_month")
-        invoiced[month] = invoiced.get(month, 0) + amount
-        first = row.optional_text("covers_from")
-        last = row.optional_text("covers_to")
-        if first is None or last is None or first >= last:
-            earned[month] = earned.get(month, 0) + amount
-            continue
-        slices = _month_slices(date.fromisoformat(first), date.fromisoformat(last))
-        for (slice_month, _days), share in zip(
-            slices, allocate(amount, [days for _, days in slices]), strict=True
-        ):
-            earned[slice_month] = earned.get(slice_month, 0) + share
+    invoiced, earned = _earnings(rows)
     credited_by_month: dict[str, int] = {}
+    tax_by_month: dict[str, int] = {}
     for row in store.query_all(
-        fill(
-            "SELECT substr(c.issued_on, 1, 7) AS month,"
-            " coalesce(sum(c.amount_cents), 0) AS credited"
-            " FROM credit_notes c JOIN invoices i ON i.id = c.invoice_id"
-            " WHERE {live} AND {live_credit}{only_contract} GROUP BY month",
-            live=LIVE_INVOICE_SQL,
-            live_credit=LIVE_CREDIT_SQL,
-            only_contract=(
-                " AND EXISTS (SELECT 1 FROM invoice_lines l"
-                " WHERE l.invoice_id = i.id AND l.contract_id = ?)"
-                if contract_id is not None
-                else ""
-            ),
-        ),
-        (contract_id,) if contract_id is not None else (),
+        """SELECT substr(c.issued_on,1,7) AS month,sum(c.amount_cents) AS credited,
+           sum(c.tax_cents) AS tax FROM credit_events c WHERE (? IS NULL OR c.customer_id=?)
+           AND (? IS NULL OR EXISTS (SELECT 1 FROM invoice_lines l
+            LEFT JOIN work_orders w ON w.id=l.work_order_id WHERE l.invoice_id=c.invoice_id
+             AND coalesce(l.contract_id,w.contract_id)=?)) GROUP BY month""",
+        (customer_id, customer_id, contract_id, contract_id),
     ):
         credited_by_month[row.text("month")] = row.integer("credited")
-    wanted = sorted(set(invoiced) | set(earned) | set(credited_by_month), reverse=True)[:months]
+        tax_by_month[row.text("month")] = row.integer("tax")
+    candidates = set(invoiced) | set(earned) | set(credited_by_month)
+    if until is not None:
+        lower = months_ago(store, months)
+        candidates = {m for m in candidates if lower <= m <= until.isoformat()[:7]}
+    wanted = sorted(candidates, reverse=True)[:months]
     return [
         MonthEarned(
             month=month,
             invoiced_cents=invoiced.get(month, 0),
             earned_cents=earned.get(month, 0),
             credited_cents=credited_by_month.get(month, 0),
+            credited_tax_cents=tax_by_month.get(month, 0),
         )
         for month in wanted
     ]
@@ -228,6 +194,8 @@ class CustomerRevenue:
     credited_cents: int
     collected_cents: int
     net_cents: int
+    refunded_cents: int
+    cash_cents: int
 
 
 def revenue_by_customer(store: Store, *, months: int = 6) -> list[CustomerRevenue]:
@@ -247,32 +215,35 @@ def revenue_by_customer(store: Store, *, months: int = 6) -> list[CustomerRevenu
         fill(
             "WITH billed AS ("
             " SELECT i.customer_id AS cid, coalesce(sum(i.total_cents), 0) AS billed"
-            " FROM invoices i WHERE {live} AND i.issued_on IS NOT NULL"
+            " FROM charges i WHERE i.issued_on IS NOT NULL"
             " AND substr(i.issued_on, 1, 7) >= ? GROUP BY i.customer_id),"
             " credited AS ("
             " SELECT i.customer_id AS cid, coalesce(sum(c.amount_cents), 0) AS credited"
-            " FROM credit_notes c JOIN invoices i ON i.id = c.invoice_id"
-            " WHERE {live} AND {live_credit} AND substr(c.issued_on, 1, 7) >= ?"
+            " FROM credit_events c JOIN invoices i ON i.id = c.invoice_id"
+            " WHERE c.issued_on IS NOT NULL AND substr(c.issued_on, 1, 7) >= ?"
             " GROUP BY i.customer_id),"
             " collected AS ("
             " SELECT i.customer_id AS cid, coalesce(sum(p.amount_cents), 0) AS paid"
-            " FROM payments p JOIN invoices i ON i.id = p.invoice_id"
+            " FROM payment_events p JOIN invoices i ON i.id = p.invoice_id"
             " WHERE {not_void} AND substr(p.received_on, 1, 7) >= ?"
             " GROUP BY i.customer_id),"
+            " returned AS (SELECT i.customer_id AS cid, sum(r.amount_cents) AS refunded"
+            " FROM refund_events r JOIN invoices i ON i.id=r.invoice_id"
+            " WHERE {not_void} AND substr(r.paid_on,1,7)>=? GROUP BY i.customer_id),"
             " accounts AS (SELECT cid FROM billed UNION SELECT cid FROM credited"
+            " UNION SELECT cid FROM returned"
             " UNION SELECT cid FROM collected)"
             " SELECT c.code AS code, c.name AS name, coalesce(b.billed, 0) AS billed,"
             " coalesce(cr.credited, 0) AS credited, coalesce(p.paid, 0) AS paid"
-            " FROM accounts a JOIN customers c ON c.id = a.cid"
+            " ,coalesce(r.refunded,0) AS refunded FROM accounts a JOIN customers c ON c.id=a.cid"
+            " LEFT JOIN returned r ON r.cid=a.cid"
             " LEFT JOIN billed b ON b.cid = a.cid"
             " LEFT JOIN credited cr ON cr.cid = a.cid"
             " LEFT JOIN collected p ON p.cid = a.cid"
             " ORDER BY billed DESC, c.code",
-            live=LIVE_INVOICE_SQL,
-            live_credit=LIVE_CREDIT_SQL,
-            not_void=not_void_sql(),
+            not_void=cash_sql(),
         ),
-        (first, first, first),
+        (first, first, first, first),
     )
     return [
         CustomerRevenue(
@@ -282,6 +253,32 @@ def revenue_by_customer(store: Store, *, months: int = 6) -> list[CustomerRevenu
             credited_cents=row.integer("credited"),
             collected_cents=row.integer("paid"),
             net_cents=row.integer("billed") - row.integer("credited"),
+            refunded_cents=row.integer("refunded"),
+            cash_cents=row.integer("paid") - row.integer("refunded"),
         )
         for row in rows
     ]
+
+
+def _earnings(rows: Sequence[Row]) -> tuple[dict[str, int], dict[str, int]]:
+    """Spread each fee, including the opposite slices on withdrawal."""
+    invoiced: dict[str, int] = {}
+    earned: dict[str, int] = {}
+    for row in rows:
+        amount = row.integer("amount")
+        month = row.text("issued_month")
+        invoiced[month] = invoiced.get(month, 0) + amount
+        first = row.optional_text("covers_from")
+        last = row.optional_text("covers_to")
+        if first is None or last is None or first >= last:
+            earned[month] = earned.get(month, 0) + amount
+            continue
+        slices = _month_slices(date.fromisoformat(first), date.fromisoformat(last))
+        for (slice_month, _days), share in zip(
+            slices, allocate(abs(amount), [days for _, days in slices]), strict=True
+        ):
+            # Close past slices in the posting month. Future slices cancel in
+            # their own months when a prepaid agreement is withdrawn.
+            posted = max(slice_month, month)
+            earned[posted] = earned.get(posted, 0) + (share if amount >= 0 else -share)
+    return invoiced, earned

@@ -16,6 +16,7 @@ from fieldmark.domain.contracts import Contract, ContractRepository
 from fieldmark.domain.customers import Customer, CustomerRepository
 from fieldmark.domain.sites import SiteRepository
 from fieldmark.errors import ConflictError, NotFoundError, ValidationError
+from tests.desk_day import advance_to
 
 
 @pytest.fixture
@@ -303,6 +304,7 @@ def test_a_fee_changes_only_from_the_day_the_book_is_billed_up_to(
     first = billing.invoice_contract_period(
         contract.id, number="INV-C1", first="2026-03-01", last="2026-03-31"
     )
+    advance_to(store, "2026-04-01")
     billing.issue(first.id, issued_on="2026-03-31")
 
     # A period before the change is on a bill; the change may start the day after.

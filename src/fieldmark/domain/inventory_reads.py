@@ -7,10 +7,13 @@ methods only read, and they are mixed into the repository rather than repeated.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from fieldmark.clock import format_instant
 from fieldmark.db.rows import Row
 from fieldmark.db.store import Store
 from fieldmark.domain.inventory_types import ENTITY, Part, Reservation, StockLocation
+from fieldmark.domain.terms import price_on
 from fieldmark.domain.validation import normalise_code
 from fieldmark.errors import NotFoundError
 from fieldmark.money import format_money
@@ -28,7 +31,9 @@ class InventoryReads:
             work_order_id=row.text("work_order_id"),
             part_id=row.text("part_id"),
             location_id=row.text("location_id"),
-            quantity=row.integer("quantity"),
+            quantity=row.integer("quantity")
+            if row.optional_text("fitted") is None
+            else row.integer("fitted"),
             status=row.text("status"),
         )
 
@@ -107,16 +112,25 @@ class InventoryReads:
             )
         return self._as_reservation(row)
 
+    def _current(self, row: Row) -> Part:
+        item = Part.from_row(row)
+        return replace(
+            item,
+            sell_price_cents=price_on(
+                self._store, item.id, "sale", self._store.today(), item.sell_price_cents
+            ),
+        )
+
     def get(self, part_id: str) -> Part:
         row = self._store.query_one("SELECT * FROM parts WHERE id = ?", (part_id,))
         if row is None:
             raise NotFoundError(f"no part with id {part_id}", entity=ENTITY, id=part_id)
-        return Part.from_row(row)
+        return self._current(row)
 
     def find_by_sku(self, sku: str) -> Part | None:
         row = self._store.query_one("SELECT * FROM parts WHERE sku = ?", (normalise_code(sku),))
-        return None if row is None else Part.from_row(row)
+        return None if row is None else self._current(row)
 
     def list_parts(self) -> list[Part]:
         rows = self._store.query_all("SELECT * FROM parts ORDER BY sku")
-        return [Part.from_row(row) for row in rows]
+        return [self._current(row) for row in rows]

@@ -134,7 +134,7 @@ def billing_window(*, first: str, last: str, end_date: date, contract_id: str) -
         raise ValidationError("a range needs both ends", field="from")
     first_day = date.fromisoformat(start)
     last_day = date.fromisoformat(end)
-    if last_day <= first_day:
+    if last_day < first_day:
         raise ValidationError("the range ends before it starts", field="to")
     window = (first_day, min(last_day, end_date) + timedelta(days=1))
     if window[1] <= window[0]:
@@ -184,3 +184,18 @@ def monthly_equivalent(amount_cents: int, cadence: str) -> int:
     yearly = amount_cents * periods_per_year
     whole, remainder = divmod(yearly, 12)
     return whole + (1 if remainder * 2 >= 12 else 0)
+
+
+def uncovered(start: date, end: date, billed: list[tuple[date, date]]) -> list[tuple[date, date]]:
+    """Subtract billed half-open slices from one service period."""
+    gaps = []
+    cursor = start
+    for left, right in sorted(billed):
+        if left >= end:
+            break
+        if left > cursor:
+            gaps.append((cursor, left))
+        cursor = max(cursor, right)
+    if cursor < end:
+        gaps.append((cursor, end))
+    return gaps

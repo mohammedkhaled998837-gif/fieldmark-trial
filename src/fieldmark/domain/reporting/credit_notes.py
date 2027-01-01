@@ -83,23 +83,18 @@ def credit_notes(
     customer_id: str | None = None,
     include_reversed: bool = False,
 ) -> CreditList:
-    """Credit notes against invoices that are still live.
+    """A dated list shows postings, including signed reversals.
 
-    A credit note on a void invoice is left out: the invoice it corrected was
-    never a sale, so the correction never happened either. The money and the tax
-    are both reported, because a credit hands back the tax the invoice charged.
-
-    A note that was reversed is left out unless ``include_reversed`` asks for it:
-    it is not money on any day, but a manager reconciling a month may still need
-    to see the note that was taken back out and why.
+    Without a window, list standing notes. The audit option lists original
+    documents including those subsequently reversed.
     """
     statement = (
         "SELECT c.number AS number, c.issued_on AS issued_on, cu.code AS code,"
         " cu.name AS customer, i.number AS invoice, c.amount_cents AS amount,"
         " c.tax_cents AS tax, c.reason AS reason"
-        " FROM credit_notes c JOIN invoices i ON i.id = c.invoice_id"
+        " FROM {events} c JOIN invoices i ON i.id = c.invoice_id"
         " JOIN customers cu ON cu.id = c.customer_id"
-        " WHERE {not_void}{live_clause}{customer}"
+        " WHERE i.issued_on IS NOT NULL{customer}{live}"
     )
     parameters: tuple[str, ...] = ()
     if customer_id is not None:
@@ -112,8 +107,10 @@ def credit_notes(
     rows = store.query_all(
         fill(
             statement,
-            live_clause="" if include_reversed else " AND " + LIVE_CREDIT_SQL,
-            not_void=not_void_sql(),
+            events="credit_events" if window and not include_reversed else "credit_notes",
+            live=""
+            if window or include_reversed
+            else " AND " + LIVE_CREDIT_SQL + " AND " + not_void_sql(),
         ),
         parameters,
     )

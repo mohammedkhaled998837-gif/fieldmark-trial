@@ -142,9 +142,16 @@ class InventoryReservations(InventoryReads):
         with self._store.mutate(
             "stock.issued", ENTITY, reservation_id, {"quantity": reservation.quantity}
         ):
+            part = self.get(reservation.part_id)
             self._store.execute(
-                "UPDATE part_reservations SET status = 'issued', resolved_at = ? WHERE id = ?",
-                (format_instant(self._store.clock.now()), reservation_id),
+                "UPDATE part_reservations SET status = 'issued', resolved_at = "
+                "?,sale_cents=?,cost_cents=? WHERE id = ?",
+                (
+                    format_instant(self._store.clock.now()),
+                    part.sell_price_cents,
+                    part.unit_cost_cents,
+                    reservation_id,
+                ),
             )
         return self.record_move(
             part_id=reservation.part_id,

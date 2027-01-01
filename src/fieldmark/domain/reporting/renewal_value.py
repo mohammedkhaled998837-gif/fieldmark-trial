@@ -15,7 +15,6 @@ from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from fieldmark.db.store import Store
-from fieldmark.domain.billing_reads import not_void_sql
 from fieldmark.domain.reporting.renewals import renewals_due
 from fieldmark.domain.sql import fill
 
@@ -63,12 +62,11 @@ def renewal_values(
             "SELECT coalesce(l.contract_id, w.contract_id) AS contract_id,"
             " sum(l.amount_cents) AS billed,"
             " sum(CASE WHEN l.kind = 'contract_fee' THEN l.amount_cents ELSE 0 END) AS fee"
-            " FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id"
+            " FROM charge_lines l"
             " LEFT JOIN work_orders w ON w.id = l.work_order_id"
             " WHERE coalesce(l.contract_id, w.contract_id) IS NOT NULL"
-            " AND i.issued_on BETWEEN ? AND ?"
-            " AND {not_void} GROUP BY coalesce(l.contract_id, w.contract_id)",
-            not_void=not_void_sql("i"),
+            " AND l.issued_on BETWEEN ? AND ?"
+            " GROUP BY coalesce(l.contract_id, w.contract_id)",
         ),
         (since, today.isoformat()),
     )

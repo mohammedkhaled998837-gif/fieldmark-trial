@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import date
 
+from tests.desk_day import advance_to
 from tests.support import UTC_DAY, _credit, _issued, _pay
 
 
@@ -320,6 +321,7 @@ def test_a_refund_opens_the_balance_on_the_day_it_went_back(store, account, site
     )
     total = billing.get(invoice.id).total_cents
     _pay(billing, invoice, amount=total, method="cash", day="2026-03-02")
+    advance_to(store, "2026-03-20")
     billing.record_refund(
         invoice.id, amount_cents=2_000, paid_on="2026-03-20", method="cash", reason="overpaid"
     )

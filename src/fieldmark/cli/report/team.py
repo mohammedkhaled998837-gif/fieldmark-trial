@@ -53,7 +53,7 @@ def show_unbilled(
         emit_report(
             context,
             months,
-            ("MONTH", "JOBS", "LABOUR", "PARTS COST", "AT STAKE"),
+            ("MONTH", "JOBS", "LABOUR", "PARTS SALE", "AT STAKE"),
             lambda row: (
                 row.month,
                 str(row.jobs),
@@ -77,7 +77,7 @@ def show_unbilled(
     emit_report(
         context,
         report.rows,
-        ("JOB", "CUSTOMER", "CLOSED", "LABOUR", "PARTS COST", "AT STAKE"),
+        ("JOB", "CUSTOMER", "CLOSED", "LABOUR", "PARTS SALE", "AT STAKE"),
         lambda row: (
             row.code,
             row.customer_code,
@@ -310,7 +310,7 @@ def _unbilled_by_customer(context: CliContext, report: UnbilledReport) -> None:
     emit_report(
         context,
         groups,
-        ("CUSTOMER", "JOBS", "OLDEST", "LABOUR", "PARTS COST", "AT STAKE"),
+        ("CUSTOMER", "JOBS", "OLDEST", "LABOUR", "PARTS SALE", "AT STAKE"),
         lambda row: (
             row.customer_code,
             str(row.jobs),

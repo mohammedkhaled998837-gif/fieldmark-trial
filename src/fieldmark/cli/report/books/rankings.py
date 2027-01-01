@@ -226,6 +226,8 @@ def credits_listed(
     store = context.store()
     span = None if days is None else window(store, days=days)
     account = resolve_customer(store, customer) if customer else None
+    if by_month and span is None:
+        span = window(store, days=store.today().toordinal())
     listed = credit_notes(
         store,
         window=span,

@@ -1,25 +1,11 @@
-"""What each part actually earned on the jobs it was issued to.
-
-The price list says what a part is meant to sell for and the receipt says what
-it cost; neither says what happened when one left the shelf. This reads the
-issues in the window, costs them at the price they carried when they moved, and
-sets against them the parts money the jobs they went to were billed.
-
-A job's parts line is one figure for however many parts it used, so it is split
-across those parts in proportion to what they cost, the same way the technician
-page splits a job's money across the hands. A part issued to a job that was
-never billed carries its cost and no money, which is the honest reading: that
-is what the shelf gave away.
-"""
+"""Match each part to its own sale and shelf movements, on their posting days."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
 from fieldmark.db.store import Store
-from fieldmark.domain.billing_reads import not_void_sql
 from fieldmark.domain.reporting.window import Window, instants
-from fieldmark.domain.sql import fill
 
 
 @dataclass(frozen=True)
@@ -85,9 +71,9 @@ def _issues(store: Store, window: Window | None) -> list[_Issue]:
     """Every part issued to a job in the window, with what it cost there."""
     rows = store.query_all(
         "SELECT p.sku AS sku, p.name AS name, m.work_order_id AS work_order_id,"
-        " sum(abs(m.quantity)) AS issued, sum(abs(m.quantity) * m.unit_cost_cents) AS cost"
+        " sum((-m.quantity)) AS issued, sum((-m.quantity) * m.unit_cost_cents) AS cost"
         " FROM stock_moves m JOIN parts p ON p.id = m.part_id"
-        " WHERE m.kind = 'issue' AND m.work_order_id IS NOT NULL"
+        " WHERE m.kind IN ('issue','return') AND m.work_order_id IS NOT NULL"
         " AND (? IS NULL OR (m.recorded_at >= ? AND m.recorded_at < ?))"
         " GROUP BY p.id, m.work_order_id",
         (
@@ -107,38 +93,33 @@ def _issues(store: Store, window: Window | None) -> list[_Issue]:
     ]
 
 
-def _billed_parts(store: Store) -> dict[str, int]:
-    """What each job was billed for parts, on the bills that still stand."""
-    rows = store.query_all(
-        fill(
-            "SELECT l.work_order_id AS work_order_id, sum(l.amount_cents) AS billed"
-            " FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id"
-            " WHERE l.kind = 'parts' AND l.work_order_id IS NOT NULL"
-            " AND {not_void} GROUP BY l.work_order_id",
-            not_void=not_void_sql("i"),
-        )
-    )
-    return {row.text("work_order_id"): row.integer("billed") for row in rows}
-
-
 def part_margins(store: Store, *, window: Window | None = None) -> PartMarginReport:
-    """Read the shelf traffic and the parts money it earned, part by part."""
+    """Read charges separately. A withdrawal can occur with no shelf movement."""
     issues = _issues(store, window)
-    billed = _billed_parts(store)
-    cost_by_job: dict[str, int] = {}
-    for issue in issues:
-        cost_by_job[issue.job] = cost_by_job.get(issue.job, 0) + issue.cost_cents
     earned: dict[str, list[int]] = {}
+    jobs: set[tuple[str, str]] = set()
+    names = {}
     for issue in issues:
-        cost = issue.cost_cents
-        whole = cost_by_job[issue.job]
-        share = 0 if whole == 0 else billed.get(issue.job, 0) * cost // whole
         held = earned.setdefault(issue.sku, [0, 0, 0, 0])
         held[0] += issue.issued
-        held[1] += 1
-        held[2] += cost
-        held[3] += share
-    names = {issue.sku: issue.name for issue in issues}
+        held[2] += issue.cost_cents
+        jobs.add((issue.sku, issue.job))
+        names[issue.sku] = issue.name
+    rows = store.query_all(
+        """SELECT p.sku,p.name,l.work_order_id,sum(l.amount_cents) AS billed
+           FROM charge_lines l JOIN parts p ON instr(l.description,p.sku || ' ')=1
+           WHERE l.kind='parts' AND l.work_order_id IS NOT NULL
+           AND (? IS NULL OR l.issued_on BETWEEN ? AND ?) GROUP BY p.id,l.work_order_id""",
+        (window.since, window.since, window.until) if window else (None, None, None),
+    )
+    for row in rows:
+        sku = row.text("sku")
+        jobs.add((sku, row.text("work_order_id")))
+        names[sku] = row.text("name")
+        held = earned.setdefault(sku, [0, 0, 0, 0])
+        held[3] += row.integer("billed")
+    for sku, _ in jobs:
+        earned[sku][1] += 1
     found = [
         PartMargin(
             sku=sku,

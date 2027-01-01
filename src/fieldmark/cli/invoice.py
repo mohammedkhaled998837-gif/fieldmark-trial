@@ -7,13 +7,15 @@ from dataclasses import asdict
 import click
 
 from fieldmark.cli.context import CliContext
+from fieldmark.cli.desk_text import change_text
 from fieldmark.cli.options import customer_option
-from fieldmark.cli.output import emit_record, emit_table, render_record, render_table
+from fieldmark.cli.output import emit_record, emit_table, render_table
 from fieldmark.cli.resolve import contract as resolve_contract
 from fieldmark.cli.resolve import customer as resolve_customer
 from fieldmark.cli.resolve import invoice as resolve_invoice
 from fieldmark.cli.resolve import workorder as resolve_workorder
 from fieldmark.domain.billing import BillingService
+from fieldmark.domain.billing_reads import Payment
 from fieldmark.domain.quotes import Quotes
 from fieldmark.money import format_money, parse_basis_points
 
@@ -95,6 +97,9 @@ def show(context: CliContext, reference: str) -> int:
     payments = billing.payments(invoice.id)
     refunds = billing.refunds(invoice.id)
     notes = billing.credits(invoice.id)
+    from fieldmark.domain.corrections import history
+
+    changes = history(store, invoice_id=invoice.id)
     if context.json_output:
         payload = dict(asdict(invoice))
         payload["lines"] = [asdict(line) for line in lines]
@@ -103,10 +108,25 @@ def show(context: CliContext, reference: str) -> int:
         payload["credits"] = [asdict(note) for note in notes]
         payload["credited_cents"] = billing.credited_cents(invoice.id)
         payload["outstanding_cents"] = billing.outstanding_cents(invoice.id)
+        payload["adjusted_total_cents"] = billing.adjusted_total(invoice.id)
+        payload["held_cents"] = billing.excess(invoice.id)
+        payload["corrections"] = changes
         payload["refundable_cents"] = billing.refundable_cents(invoice.id)
         emit_record(context, data=payload, sentence="")
         return 0
-    click.echo(render_record(dict(asdict(invoice))))
+    click.echo(
+        f"Invoice {invoice.number}  {invoice.status}  Issued {invoice.issued_on or '-'}  Due "
+        f"{invoice.due_on or '-'}"
+    )
+    click.echo(
+        f"Subtotal {format_money(invoice.subtotal_cents)}  Tax "
+        f"{format_money(invoice.tax_cents)}  Total {format_money(invoice.total_cents)}"
+    )
+    if invoice.notes:
+        click.echo(invoice.notes)
+    for change in changes:
+        click.echo(change_text(store, change))
+    _adjustments(changes, billing, invoice.id)
     click.echo("")
     click.echo(
         render_table(
@@ -126,38 +146,10 @@ def show(context: CliContext, reference: str) -> int:
         )
     )
     click.echo("")
-    click.echo(
-        render_table(
-            ("RECEIVED", "METHOD", "AMOUNT", "REFERENCE"),
-            [
-                (
-                    payment.received_on,
-                    payment.method,
-                    format_money(payment.amount_cents),
-                    payment.reference or "-",
-                )
-                for payment in payments
-            ],
-            empty="nothing paid yet",
-        )
-    )
+    _show_cash(payments, "RECEIVED")
     if refunds:
         click.echo("")
-        click.echo(
-            render_table(
-                ("PAID BACK", "METHOD", "AMOUNT", "REASON"),
-                [
-                    (
-                        refund.received_on,
-                        refund.method,
-                        format_money(refund.amount_cents),
-                        refund.reference or "-",
-                    )
-                    for refund in refunds
-                ],
-                empty="nothing handed back",
-            )
-        )
+        _show_cash(refunds, "PAID BACK")
     if notes:
         click.echo("")
         click.echo(
@@ -221,11 +213,14 @@ def outstanding(context: CliContext, reference: str) -> int:
     """What is still owed on one invoice."""
     store = context.store()
     invoice = resolve_invoice(store, reference)
-    amount = BillingService(store).outstanding_cents(invoice.id)
+    billing = BillingService(store)
+    amount = billing.outstanding_cents(invoice.id)
+    held = billing.excess(invoice.id)
     emit_record(
         context,
-        data={"invoice": invoice.number, "outstanding_cents": amount},
-        sentence=f"{invoice.number} has {format_money(amount)} outstanding",
+        data={"invoice": invoice.number, "outstanding_cents": amount, "held_cents": held},
+        sentence=f"{invoice.number} has {format_money(amount)} outstanding"
+        + (f", {format_money(held)} held" if held else ""),
     )
     return 0
 
@@ -247,3 +242,33 @@ def from_quote(context: CliContext, number: str, invoice_number: str, tax_rate: 
     sentence = f"drafted {invoice.number} for {format_money(invoice.total_cents)} from {number}"
     emit_record(context, data=asdict(invoice), sentence=sentence)
     return 0
+
+
+def _adjustments(
+    changes: list[dict[str, object]], billing: BillingService, invoice_id: str
+) -> None:
+    if changes or billing.excess(invoice_id):
+        click.echo(
+            f"Adjusted {format_money(billing.adjusted_total(invoice_id))}, held for customer "
+            f"{format_money(billing.excess(invoice_id))}"
+        )
+
+
+def _show_cash(entries: list[Payment], heading: str) -> None:
+    click.echo(
+        render_table(
+            ("ENTRY", heading, "METHOD", "AMOUNT", "REFERENCE", "REASON"),
+            [
+                (
+                    item.id,
+                    item.received_on,
+                    item.method,
+                    format_money(item.amount_cents),
+                    item.reference or "-",
+                    f"Reversal: {item.reason}" if item.amount_cents < 0 else item.reason or "-",
+                )
+                for item in entries
+            ],
+            empty="nothing paid yet",
+        )
+    )

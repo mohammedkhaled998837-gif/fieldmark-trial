@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from fieldmark.db.store import Store
-from fieldmark.domain.billing_reads import not_void_sql
+from fieldmark.domain.billing_reads import cash_sql
 from fieldmark.domain.reporting.window import Window, narrow
 from fieldmark.domain.sql import fill
 
@@ -123,21 +123,16 @@ def payments(
     customer_id: str | None = None,
     method: str | None = None,
 ) -> PaymentList:
-    """Every payment against an invoice that is still live, newest first.
-
-    A payment on a void invoice is left out for the same reason the invoice is:
-    the charge never stood, so nothing settled it. Voiding now refuses an
-    invoice that took money, so the case only exists in older books.
-    """
+    """Every receipt on its bank day, including cash returned before a withdrawal."""
     statement = (
         "SELECT p.received_on AS received_on, cu.code AS code, cu.name AS customer,"
         " i.number AS invoice, p.amount_cents AS amount, p.method AS method,"
         " p.reference AS reference"
-        " FROM payments p JOIN invoices i ON i.id = p.invoice_id"
+        " FROM payment_events p JOIN invoices i ON i.id = p.invoice_id"
         " JOIN customers cu ON cu.id = i.customer_id"
         " WHERE {not_void}"
     )
-    statement = fill(statement, not_void=not_void_sql())
+    statement = fill(statement, not_void=cash_sql())
     filters: list[tuple[str, str, str]] = []
     if customer_id is not None:
         filters.append(("i.customer_id = ?", "i.customer_id = ?", customer_id))
@@ -150,10 +145,10 @@ def payments(
     rows = store.query_all(statement, bound)
 
     refunded = (
-        "SELECT coalesce(sum(r.amount_cents), 0) AS refunded FROM refunds r"
+        "SELECT coalesce(sum(r.amount_cents), 0) AS refunded FROM refund_events r"
         " JOIN invoices i ON i.id = r.invoice_id WHERE {not_void}"
     )
-    refunded = fill(refunded, not_void=not_void_sql())
+    refunded = fill(refunded, not_void=cash_sql())
     refunded += "".join(f" AND {given_back}" for _, given_back, _ in filters)
     refunded, refund_parameters = narrow(
         refunded, tuple(value for _, _, value in filters), window, column="r.paid_on"

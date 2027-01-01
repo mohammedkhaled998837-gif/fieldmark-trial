@@ -15,16 +15,14 @@ from dataclasses import dataclass, replace
 
 from fieldmark.db.rows import Row
 from fieldmark.db.store import Store
-from fieldmark.domain.billing_reads import LIVE_CREDIT_SQL, LIVE_INVOICE_SQL
 from fieldmark.domain.reporting.window import Window
 from fieldmark.domain.sql import fill
 from fieldmark.money import divide_rounded
 
 #: The day range a report is measured over, when it is measured over one. The
-#: money side reads the day the invoice went out; the cost side reads the day
-#: the job was reported, because that is when the parts and hours were spent.
+#: money side follows each charge or credit. Costs follow hours and stock moves.
 INVOICE_WINDOW = " AND i.issued_on BETWEEN ? AND ?"
-WORK_WINDOW = " AND w.reported_at >= ? AND w.reported_at < ?"
+WORK_WINDOW = " AND desk_day({posted}) BETWEEN ? AND ?"
 
 
 @dataclass(frozen=True)
@@ -76,7 +74,7 @@ def _with_window(scope: Scope, span: Window | None) -> Scope:
         invoice_window=INVOICE_WINDOW,
         invoice_window_parameters=(span.since, span.until),
         work_window=WORK_WINDOW,
-        work_window_parameters=(span.opens_at, span.closes_before),
+        work_window_parameters=(span.since, span.until),
     )
 
 
@@ -94,7 +92,7 @@ class Costs:
     @property
     def net_billed_cents(self) -> int:
         """What was billed after the credit notes, never below zero."""
-        return max(0, self.billed_cents - self.credited_cents)
+        return self.billed_cents - self.credited_cents
 
     @property
     def cost_cents(self) -> int:
@@ -119,51 +117,48 @@ def measure_costs(store: Store, scope: Scope) -> Costs:
     """
     billed = store.query_one(
         fill(
-            "SELECT coalesce(sum(l.amount_cents), 0) AS billed FROM invoice_lines l"
+            "SELECT coalesce(sum(l.amount_cents), 0) AS billed FROM charge_lines l"
             " JOIN invoices i ON i.id = l.invoice_id"
             " LEFT JOIN work_orders w ON w.id = l.work_order_id"
-            " WHERE {live} AND {invoice}{window}",
-            live=LIVE_INVOICE_SQL,
+            " WHERE {invoice}{window}",
             invoice=scope.invoice,
-            window=scope.invoice_window,
+            window=scope.invoice_window.replace("i.issued_on", "l.issued_on"),
         ),
         scope.invoice_parameters + scope.invoice_window_parameters,
     )
     credited = store.query_one(
         fill(
-            "SELECT coalesce(sum(c.amount_cents), 0) AS credited FROM credit_notes c"
+            "SELECT coalesce(sum(c.amount_cents-c.tax_cents), 0) AS credited FROM credit_events c"
             " WHERE c.invoice_id IN ("
             " SELECT i.id FROM invoices i JOIN invoice_lines l ON l.invoice_id = i.id"
             " LEFT JOIN work_orders w ON w.id = l.work_order_id"
-            " WHERE {live} AND {invoice}{window}) AND {live_credit}",
-            live=LIVE_INVOICE_SQL,
-            live_credit=LIVE_CREDIT_SQL,
+            " WHERE {invoice}) {window}",
             invoice=scope.invoice,
-            window=scope.invoice_window,
+            window=scope.invoice_window.replace("i.issued_on", "c.issued_on"),
         ),
         scope.invoice_parameters + scope.invoice_window_parameters,
     )
     parts = store.query_one(
         fill(
-            "SELECT coalesce(sum(abs(m.quantity) * p.unit_cost_cents), 0) AS cost"
+            "SELECT coalesce(sum((-m.quantity) * m.unit_cost_cents), 0) AS cost"
             " FROM stock_moves m JOIN parts p ON p.id = m.part_id"
             " JOIN work_orders w ON w.id = m.work_order_id"
-            " WHERE m.kind = 'issue' AND {work}{window}",
+            " WHERE m.kind IN ('issue','return') AND {work}{window}",
             work=scope.work,
-            window=scope.work_window,
+            window=fill(scope.work_window, posted="m.recorded_at"),
         ),
         scope.work_parameters + scope.work_window_parameters,
     )
     labour = store.query_one(
         fill(
-            "SELECT coalesce(sum(l.minutes * t.cost_rate_cents) / 60, 0) AS cost,"
+            "SELECT coalesce(sum(l.minutes * l.cost_rate_cents) / 60, 0) AS cost,"
             " coalesce(sum(l.minutes), 0) AS minutes,"
             " count(DISTINCT l.work_order_id) AS jobs"
-            " FROM work_order_labour l JOIN technicians t ON t.id = l.technician_id"
+            " FROM labour_postings l JOIN technicians t ON t.id = l.technician_id"
             " JOIN work_orders w ON w.id = l.work_order_id"
             " WHERE {work}{window}",
             work=scope.work,
-            window=scope.work_window,
+            window=fill(scope.work_window, posted="l.started_at"),
         ),
         scope.work_parameters + scope.work_window_parameters,
     )
@@ -286,7 +281,11 @@ def _ranked(
     measured = [
         (row, measure_costs(store, scope_of(row.text("subject")))) for row in store.query_all(query)
     ]
-    kept = [(row, costs) for row, costs in measured if costs.billed_cents or costs.cost_cents]
+    kept = [
+        (row, costs)
+        for row, costs in measured
+        if costs.billed_cents or costs.credited_cents or costs.cost_cents
+    ]
     return sorted(kept, key=lambda pair: (-pair[1].margin_cents, pair[0].text("code")))
 
 
@@ -297,7 +296,7 @@ def profit_by_customer(store: Store, *, window: Window | None = None) -> list[Cu
     per customer, so the two reports can never disagree about a customer's own
     jobs. A customer with nothing billed and nothing spent is left out: there is
     no margin to rank. A window measures money by the day the invoice went out
-    and cost by the day the job was reported.
+    and costs by the day each movement was posted.
     """
     ranked = _ranked(
         store,

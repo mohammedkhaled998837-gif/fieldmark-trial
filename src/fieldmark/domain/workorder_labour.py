@@ -48,7 +48,7 @@ class WorkOrderLabour:
         self._technicians = TechnicianRepository(store)
         self._sites = SiteRepository(store)
 
-    def _refuse_hours_not_yet_worked(self, start: datetime, site_id: str) -> None:
+    def check_work_day(self, start: datetime, site_id: str) -> None:
         """Hours on a job are what was spent, and a day to come has not been spent.
 
         Planning lives on the rota, which carries a promise of time and is read
@@ -85,14 +85,17 @@ class WorkOrderLabour:
         work_order = self._orders.get(work_order_id)
         if work_order.status in CLOSED_STATUSES:
             raise ConflictError(
-                "hours cannot be added to a job that is closed",
+                "hours cannot be added to a job that is closed. Use workorder entries "
+                f"{work_order.code} "
+                f"then workorder correct-hours {work_order.code} ENTRY --to ISO --reason TEXT",
                 id=work_order_id,
                 status=work_order.status,
             )
         self._technicians.require_active(technician_id)
         start = to_utc(started_at)
         end = to_utc(ended_at)
-        self._refuse_hours_not_yet_worked(start, work_order.site_id)
+        self.check_work_day(start, work_order.site_id)
+        self.check_work_day(end, work_order.site_id)
         minutes = int((end - start).total_seconds() // 60)
         if minutes <= 0:
             raise ValidationError("the end must come after the start", field="ended_at")

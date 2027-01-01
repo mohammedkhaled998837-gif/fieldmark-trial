@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import pytest
 
+from tests.desk_day import advance_to
 from tests.support import _contract_fee
 
 
@@ -83,6 +84,7 @@ def test_money_cannot_arrive_before_the_invoice_went_out(store, account, site, c
     invoice = billing.invoice_contract_period(
         contract.id, number="INV-E1", first="2026-03-01", last="2026-03-31"
     )
+    advance_to(store, "2026-03-10")
     billing.issue(invoice.id, issued_on="2026-03-10")
     with pytest.raises(ValidationError) as raised:
         billing.record_payment(
@@ -102,6 +104,7 @@ def test_a_credit_cannot_be_dated_before_the_invoice_went_out(
     invoice = billing.invoice_contract_period(
         contract.id, number="INV-E2", first="2026-03-01", last="2026-03-31"
     )
+    advance_to(store, "2026-03-10")
     billing.issue(invoice.id, issued_on="2026-03-10")
     with pytest.raises(ValidationError) as raised:
         billing.credit(
@@ -218,6 +221,7 @@ def test_a_credit_takes_the_earning_down_in_the_month_it_was_issued(
         contract.id, number="INV-EC2", first="2026-03-01", last="2026-03-31"
     )
     billing.issue(invoice.id, issued_on="2026-03-01")
+    advance_to(store, "2026-03-05")
     billing.credit(
         invoice.id, number="CN-EC2", amount_cents=5_000, reason="goodwill", issued_on="2026-03-05"
     )
@@ -225,7 +229,9 @@ def test_a_credit_takes_the_earning_down_in_the_month_it_was_issued(
     march = earned_by_month(store, months=24, contract_id=contract.id)[0]
     assert march.earned_cents == 45_000
     assert march.credited_cents == 5_000
-    assert march.net_earned_cents == 40_000
+    # Gross credit 50.00 includes 50 x 19 / 119 = 7.98 tax.
+    assert march.credited_tax_cents == 798
+    assert march.net_earned_cents == 40_798
 
 
 def test_a_credit_on_an_old_invoice_lands_in_the_month_it_was_issued(
@@ -246,6 +252,7 @@ def test_a_credit_on_an_old_invoice_lands_in_the_month_it_was_issued(
         contract.id, number="INV-EC3", first="2026-03-01", last="2026-03-31"
     )
     billing.issue(march.id, issued_on="2026-03-01")
+    advance_to(store, "2026-06-02")
     billing.credit(
         march.id,
         number="CN-EC3",
@@ -259,4 +266,6 @@ def test_a_credit_on_an_old_invoice_lands_in_the_month_it_was_issued(
     assert months["2026-03"].credited_cents == 0
     assert months["2026-06"].earned_cents == 0
     assert months["2026-06"].credited_cents == 3_000
-    assert months["2026-06"].net_earned_cents == -3_000
+    # Only 25.21 of a 30.00 credit reverses earnings. The other 4.79 is tax.
+    assert months["2026-06"].credited_tax_cents == 479
+    assert months["2026-06"].net_earned_cents == -2_521

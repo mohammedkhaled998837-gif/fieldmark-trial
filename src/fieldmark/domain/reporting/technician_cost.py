@@ -70,10 +70,10 @@ class TechnicianCostReport:
 def technician_costs(store: Store, *, window: Window | None = None) -> TechnicianCostReport:
     """Cost every booked hour at the technician's own rate, hour by hour."""
     rows = store.query_all(
-        "SELECT t.code AS code, t.name AS name, t.cost_rate_cents AS cost_rate,"
+        "SELECT t.code AS code, t.name AS name, sum(l.minutes*l.cost_rate_cents) AS cost,"
         " sum(l.minutes) AS minutes,"
         " sum(CASE WHEN l.billable = 1 THEN l.minutes * l.rate_cents ELSE 0 END) AS billed"
-        " FROM work_order_labour l JOIN technicians t ON t.id = l.technician_id"
+        " FROM labour_postings l JOIN technicians t ON t.id = l.technician_id"
         " WHERE (? IS NULL OR (l.started_at >= ? AND l.started_at < ?))"
         " GROUP BY t.id, t.code, t.name, t.cost_rate_cents",
         (
@@ -87,7 +87,7 @@ def technician_costs(store: Store, *, window: Window | None = None) -> Technicia
             name=row.text("name"),
             minutes=row.integer("minutes"),
             # The entry carries minutes, and the cost rate is per hour.
-            cost_cents=row.integer("minutes") * row.integer("cost_rate") // 60,
+            cost_cents=row.integer("cost") // 60,
             # The entry's rate is per hour too, so the product is minutes of it.
             billed_cents=row.integer("billed") // 60,
         )

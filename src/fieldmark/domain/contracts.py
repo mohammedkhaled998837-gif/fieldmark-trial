@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
 from fieldmark.clock import format_instant
@@ -17,6 +17,7 @@ from fieldmark.domain.contract_terms import (
 )
 from fieldmark.domain.customers import CustomerRepository
 from fieldmark.domain.sql import fill
+from fieldmark.domain.terms import price_on
 from fieldmark.domain.validation import (
     check_choice,
     check_integer,
@@ -370,6 +371,18 @@ class ContractRepository(ContractEdits):
             )
         return self.get(contract_id)
 
+    def issued_periods(self, contract_id: str, day: date) -> list[tuple[date, date]]:
+        rows = self._store.query_all(
+            """SELECT p.period_start,p.period_end FROM invoice_periods p
+            JOIN invoices i ON i.id=p.invoice_id WHERE p.contract_id=? AND i.issued_on<=?
+            AND (i.voided_at IS NULL OR desk_day(i.voided_at)>?)""",
+            (contract_id, day.isoformat(), day.isoformat()),
+        )
+        return [
+            (date.fromisoformat(r.text("period_start")), date.fromisoformat(r.text("period_end")))
+            for r in rows
+        ]
+
     def billed_periods(self, contract_id: str) -> list[tuple[date, date]]:
         """Every period a bill that still stands covers, both ends."""
         rows = self._store.query_all(
@@ -389,33 +402,42 @@ class ContractRepository(ContractEdits):
             for row in rows
         ]
 
+    def _current(self, row: Row) -> Contract:
+        item = Contract.from_row(row)
+        return replace(
+            item,
+            price_cents=price_on(
+                self._store, item.id, "fee", self._store.today(), item.price_cents
+            ),
+        )
+
     def get(self, contract_id: str) -> Contract:
         row = self._store.query_one("SELECT * FROM service_contracts WHERE id = ?", (contract_id,))
         if row is None:
             raise NotFoundError(f"no contract with id {contract_id}", entity=ENTITY, id=contract_id)
-        return Contract.from_row(row)
+        return self._current(row)
 
     def find_by_code(self, customer_id: str, code: str) -> Contract | None:
         row = self._store.query_one(
             "SELECT * FROM service_contracts WHERE customer_id = ? AND code = ?",
             (customer_id, normalise_code(code)),
         )
-        return None if row is None else Contract.from_row(row)
+        return None if row is None else self._current(row)
 
     def list_for_customer(self, customer_id: str) -> list[Contract]:
         rows = self._store.query_all(
             "SELECT * FROM service_contracts WHERE customer_id = ? ORDER BY code", (customer_id,)
         )
-        return [Contract.from_row(row) for row in rows]
+        return [self._current(row) for row in rows]
 
     def list_all(self) -> list[Contract]:
         """Every contract in the book, soonest to end first."""
         rows = self._store.query_all("SELECT * FROM service_contracts ORDER BY ends_on, code")
-        return [Contract.from_row(row) for row in rows]
+        return [self._current(row) for row in rows]
 
     def list_by_status(self, status: str) -> list[Contract]:
         chosen = check_choice(status, field="status", allowed=STATUSES)
         rows = self._store.query_all(
             "SELECT * FROM service_contracts WHERE status = ? ORDER BY ends_on", (chosen,)
         )
-        return [Contract.from_row(row) for row in rows]
+        return [self._current(row) for row in rows]

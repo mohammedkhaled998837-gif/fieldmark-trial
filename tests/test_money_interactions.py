@@ -10,6 +10,7 @@ from datetime import date
 
 import pytest
 
+from tests.desk_day import advance_to
 from tests.support import UTC_DAY, _an_asset, _credit, _invoice, _issued, _pay
 
 
@@ -26,6 +27,7 @@ def test_a_credit_and_a_payment_together_settle_the_invoice(store, account, site
     )
     total = billing.get(invoice.id).total_cents
 
+    advance_to(store, "2026-03-04")
     billing.credit(
         invoice.id,
         number="CN-900",
@@ -381,6 +383,7 @@ def test_tax_through_a_day_counts_only_what_had_happened(store, account, site, c
         tax=1_900,
         issued_on="2026-02-10",
     )
+    advance_to(store, "2026-06-01")
     _issued(
         store,
         account,
@@ -471,6 +474,7 @@ def test_a_credit_hands_its_tax_back_in_the_quarter_it_was_issued(
     billing, invoice = _invoice(
         store, account, site, contract, technician, code="WO-911", tax=1_900
     )
+    advance_to(store, "2026-04-02")
     billing.issue(invoice.id, issued_on="2026-03-10")
     billing.credit(
         invoice.id, number="CN-911", amount_cents=1_900, reason="Refund", issued_on="2026-04-02"

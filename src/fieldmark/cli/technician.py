@@ -7,6 +7,7 @@ from dataclasses import asdict
 import click
 
 from fieldmark.cli.context import CliContext
+from fieldmark.cli.desk_text import future_text, next_term
 from fieldmark.cli.output import emit_record, emit_table, render_record
 from fieldmark.cli.resolve import technician as resolve_technician
 from fieldmark.domain.technicians import TechnicianRepository
@@ -77,11 +78,17 @@ def show(context: CliContext, reference: str) -> int:
     certificates = repository.certifications(found.id)
     if context.json_output:
         payload = dict(asdict(found))
+        payload.update(next_term(store, found.id, "cost"))
         payload["skills"] = [asdict(skill) for skill in skills]
         payload["certifications"] = [asdict(certificate) for certificate in certificates]
         emit_record(context, data=payload, sentence="")
         return 0
-    click.echo(render_record(dict(asdict(found))))
+    details = dict(asdict(found))
+    details["cost rate"] = format_money(details.pop("cost_rate_cents"))
+    click.echo(render_record(details))
+    next_price = next_term(store, found.id, "cost")
+    if next_price:
+        click.echo("Next cost rate " + future_text(next_price))
     click.echo("")
     click.echo(
         "skills: " + (", ".join(f"{item.skill} ({item.level})" for item in skills) or "none")
@@ -161,15 +168,19 @@ def change_status(context: CliContext, reference: str, status: str) -> int:
 @click.option(
     "--cost", required=True, help="What an hour of their time costs you, for example 32.50."
 )
+@click.option("--from", "from_day", default=None, help="First day at this cost, YYYY-MM-DD.")
 @click.pass_obj
-def set_cost_rate(context: CliContext, reference: str, cost: str) -> int:
+def set_cost_rate(context: CliContext, reference: str, cost: str, from_day: str | None) -> int:
     """Record what this technician's time costs, so margin can be worked out."""
     store = context.store(write=True)
     found = resolve_technician(store, reference)
     updated = TechnicianRepository(store).set_cost_rate(
-        found.id, cost_rate_cents=parse_cents(cost, field="cost")
+        found.id, cost_rate_cents=parse_cents(cost, field="cost"), from_day=from_day
     )
-    sentence = f"{updated.code} costs {format_money(updated.cost_rate_cents)} an hour"
+    sentence = (
+        f"{updated.code} costs {format_money(parse_cents(cost))} an hour from "
+        f"{from_day or store.today()}"
+    )
     emit_record(context, data=asdict(updated), sentence=sentence)
     return 0
 

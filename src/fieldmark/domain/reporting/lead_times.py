@@ -112,14 +112,14 @@ def lead_times(store: Store, *, window: Window) -> LeadTimeReport:
     rows = store.query_all(
         "SELECT s.code AS code, s.name AS name, s.lead_days AS promised,"
         " count(*) AS orders,"
-        " cast(round(avg(julianday(substr(o.received_on, 1, 10))"
+        " cast(round(avg(julianday(desk_day(o.received_on))"
         " - julianday(o.ordered_on))) AS INTEGER) AS average,"
-        " cast(round(max(julianday(substr(o.received_on, 1, 10))"
+        " cast(round(max(julianday(desk_day(o.received_on))"
         " - julianday(o.ordered_on))) AS INTEGER) AS worst"
         " FROM purchase_orders o JOIN suppliers s ON s.id = o.supplier_id"
         " WHERE o.status = 'received' AND o.ordered_on IS NOT NULL"
         " AND o.received_on IS NOT NULL"
-        " AND substr(o.received_on, 1, 10) BETWEEN ? AND ?"
+        " AND desk_day(o.received_on) BETWEEN ? AND ?"
         " GROUP BY s.id, s.code, s.name, s.lead_days"
         " ORDER BY s.code",
         (window.since, window.until),
@@ -213,18 +213,18 @@ def lead_times_by_month(store: Store, *, window: Window) -> list[MonthLead]:
     a year hides it. Only orders that arrived count, as in the supplier page.
     """
     rows = store.query_all(
-        "SELECT substr(o.received_on, 1, 7) AS month, count(*) AS orders,"
+        "SELECT substr(desk_day(o.received_on), 1, 7) AS month, count(*) AS orders,"
         " cast(round(avg(s.lead_days)) AS INTEGER) AS promised,"
-        " cast(round(avg(julianday(substr(o.received_on, 1, 10))"
+        " cast(round(avg(julianday(desk_day(o.received_on))"
         " - julianday(o.ordered_on))) AS INTEGER) AS average,"
-        " cast(round(max(julianday(substr(o.received_on, 1, 10))"
+        " cast(round(max(julianday(desk_day(o.received_on))"
         " - julianday(o.ordered_on))) AS INTEGER) AS worst,"
-        " sum(CASE WHEN julianday(substr(o.received_on, 1, 10))"
+        " sum(CASE WHEN julianday(desk_day(o.received_on))"
         " - julianday(o.ordered_on) <= s.lead_days THEN 1 ELSE 0 END) AS on_time"
         " FROM purchase_orders o JOIN suppliers s ON s.id = o.supplier_id"
         " WHERE o.status = 'received' AND o.ordered_on IS NOT NULL"
         " AND o.received_on IS NOT NULL"
-        " AND substr(o.received_on, 1, 10) BETWEEN ? AND ?"
+        " AND desk_day(o.received_on) BETWEEN ? AND ?"
         " GROUP BY month ORDER BY month DESC",
         (window.since, window.until),
     )

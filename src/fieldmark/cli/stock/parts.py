@@ -7,7 +7,8 @@ from dataclasses import asdict
 import click
 
 from fieldmark.cli.context import CliContext
-from fieldmark.cli.output import emit_collection, emit_record, emit_table
+from fieldmark.cli.desk_text import future_text, next_term
+from fieldmark.cli.output import emit_collection, emit_json, emit_record, emit_table
 from fieldmark.cli.resolve import part as resolve_part
 from fieldmark.cli.stock import group
 from fieldmark.domain.inventory import UNITS, InventoryRepository
@@ -69,11 +70,16 @@ def add_part(
 @click.pass_obj
 def list_parts(context: CliContext) -> int:
     """List the catalogue."""
-    parts = InventoryRepository(context.store()).list_parts()
+    store = context.store()
+    parts = InventoryRepository(store).list_parts()
+    upcoming = {item.id: next_term(store, item.id, "sale") for item in parts}
+    if context.json_output:
+        emit_json({"ok": True, "data": [{**asdict(item), **upcoming[item.id]} for item in parts]})
+        return 0
     emit_table(
         context,
         parts,
-        PART_HEADERS,
+        (*PART_HEADERS, "NEXT PRICE"),
         lambda item: (
             item.sku,
             item.name,
@@ -82,6 +88,7 @@ def list_parts(context: CliContext) -> int:
             format_money(item.sell_price_cents),
             str(item.reorder_point),
             item.id,
+            future_text(upcoming[item.id]),
         ),
         "no parts in the catalogue",
     )
@@ -127,4 +134,43 @@ def retire(context: CliContext, reference: str) -> int:
     part = resolve_part(store, reference)
     InventoryRepository(store).retire(part.id)
     emit_record(context, data=asdict(part), sentence=f"{part.sku} is off the catalogue")
+    return 0
+
+
+@group.command("release")
+@click.argument("reservation_id")
+@click.pass_obj
+def release(context: CliContext, reservation_id: str) -> int:
+    """Return a reservation to available stock."""
+    item = InventoryRepository(context.store(write=True)).release(reservation_id)
+    emit_record(context, data=asdict(item), sentence=f"Released {item.id}")
+    return 0
+
+
+@group.command("reprice")
+@click.argument("reference")
+@click.option("--price", required=True)
+@click.option("--from", "from_day", default=None)
+@click.option("--allow-below-cost", is_flag=True)
+@click.pass_obj
+def reprice(
+    context: CliContext, reference: str, price: str, from_day: str | None, allow_below_cost: bool
+) -> int:
+    """Set the sale price for parts fitted from a day."""
+    from fieldmark.domain.terms import schedule
+    from fieldmark.domain.validation import check_iso_date
+    from fieldmark.errors import ValidationError
+
+    store = context.store(write=True)
+    part = resolve_part(store, reference)
+    start = check_iso_date(from_day, field="from") or store.today().isoformat()
+    amount = parse_cents(price)
+    if amount < part.unit_cost_cents and not allow_below_cost:
+        raise ValidationError("Below cost. Use stock reprice with --allow-below-cost to confirm")
+    data = {"sku": part.sku, "from": start, "price_cents": amount}
+    with store.mutate("part.repriced", "part", part.id, data):
+        schedule(store, part.id, "sale", start, part.sell_price_cents, amount)
+    emit_record(
+        context, data=data, sentence=f"{part.sku} sells for {format_money(amount)} from {start}"
+    )
     return 0

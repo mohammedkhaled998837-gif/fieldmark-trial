@@ -11,6 +11,7 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
+from tests.desk_day import advance_to
 from tests.support import BOOK_OPS, SERIAL, UTC_DAY, _credit, _issued, _pay
 
 
@@ -365,6 +366,7 @@ def test_a_refund_cannot_be_dated_before_the_invoice_went_out(
     billing, invoice = _issued(
         store, account, site, contract, code="WO-996", technician_code="T-996", tax=1_900
     )
+    advance_to(store, "2026-03-10")
     _pay(billing, invoice, amount=1_000, method="cash", day="2026-03-10")
     with pytest.raises(ValidationError) as raised:
         billing.record_refund(
@@ -380,6 +382,7 @@ def test_a_refund_dated_before_its_invoice_is_flagged(store, account, site, cont
     billing, invoice = _issued(
         store, account, site, contract, code="WO-997", technician_code="T-997", tax=1_900
     )
+    advance_to(store, "2026-03-10")
     _pay(billing, invoice, amount=1_000, method="cash", day="2026-03-10")
     billing.record_refund(
         invoice.id, amount_cents=500, paid_on="2026-03-10", method="cash", reason="overpaid"
@@ -397,6 +400,7 @@ def test_a_void_invoice_takes_no_refund(store, account, site, contract) -> None:
     billing, invoice = _issued(
         store, account, site, contract, code="WO-998", technician_code="T-998", tax=1_900
     )
+    advance_to(store, "2026-03-10")
     _pay(billing, invoice, amount=1_000, method="cash", day="2026-03-10")
     store.execute("UPDATE invoices SET status = 'void' WHERE id = ?", (invoice.id,))
     with pytest.raises(ConflictError):
@@ -414,6 +418,7 @@ def test_a_book_that_holds_a_payment_on_a_void_invoice_is_flagged(
     billing, invoice = _issued(
         store, account, site, contract, code="WO-999", technician_code="T-999", tax=1_900
     )
+    advance_to(store, "2026-03-10")
     _pay(billing, invoice, amount=1_000, method="cash", day="2026-03-10")
     store.execute("UPDATE invoices SET status = 'void' WHERE id = ?", (invoice.id,))
     flagged = {finding.rule for finding in run_checks(store).findings}
@@ -427,6 +432,7 @@ def test_a_refund_above_the_money_received_is_flagged(store, account, site, cont
     billing, invoice = _issued(
         store, account, site, contract, code="WO-1000", technician_code="T-1000", tax=1_900
     )
+    advance_to(store, "2026-03-10")
     _pay(billing, invoice, amount=1_000, method="cash", day="2026-03-10")
     billing.record_refund(
         invoice.id, amount_cents=500, paid_on="2026-03-10", method="cash", reason="overpaid"
@@ -443,6 +449,7 @@ def test_a_refund_cannot_be_dated_before_the_money_arrived(store, account, site,
     billing, invoice = _issued(
         store, account, site, contract, code="WO-993", technician_code="T-993"
     )
+    advance_to(store, "2026-03-10")
     _pay(billing, invoice, amount=1_000, method="cash", day="2026-03-10")
     with pytest.raises(ValidationError):
         billing.record_refund(

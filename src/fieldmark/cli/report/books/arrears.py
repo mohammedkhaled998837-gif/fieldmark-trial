@@ -20,10 +20,12 @@ from fieldmark.domain.reporting.dso import days_to_pay
 from fieldmark.money import format_money
 
 
-def _aged_table_by_customer(context: CliContext, store: Store, as_of: date | None) -> int:
+def _aged_table_by_customer(
+    context: CliContext, store: Store, as_of: date | None, customer_id: str | None = None
+) -> int:
     """The same debt, one row per account, with a column per age band."""
     labels = bucket_labels()
-    rows = _aged_by_customer(store, as_of)
+    rows = _aged_by_customer(store, as_of, customer_id)
     emit_report(
         context,
         rows,
@@ -63,12 +65,16 @@ class AgedCustomer:
     owed_cents: int
 
 
-def _aged_by_customer(store: Store, as_of: date | None) -> list[AgedCustomer]:
+def _aged_by_customer(
+    store: Store, as_of: date | None, customer_id: str | None = None
+) -> list[AgedCustomer]:
     """Every account with money owed, the largest debt first."""
     from fieldmark.domain.customers import CustomerRepository
 
     rows = []
     for account in CustomerRepository(store).list_all():
+        if customer_id is not None and account.id != customer_id:
+            continue
         buckets = aged_debt(store, customer_id=account.id, as_of=as_of)
         owed = sum(buckets.values())
         if owed > 0:
@@ -102,11 +108,13 @@ def aged(
 ) -> int:
     """Money owed, split into how late it is."""
     store = context.store()
-    if by_customer:
-        return _aged_table_by_customer(context, store, parse_day(until) if until else None)
     customer_id = None
     if customer_reference is not None:
         customer_id = resolve_customer(store, customer_reference).id
+    if by_customer:
+        return _aged_table_by_customer(
+            context, store, parse_day(until) if until else None, customer_id
+        )
     totals = aged_debt(
         store,
         customer_id=customer_id,
@@ -143,7 +151,7 @@ def show_statement(
     """What a customer was billed, what they paid, and the balance."""
     store = context.store()
     customer = resolve_customer(store, customer_reference)
-    page = statement(store, customer.id, as_of=until)
+    page = statement(store, customer.id, as_of=until or store.today().isoformat())
     if destination is not None:
         refuse_an_existing_file(destination)
         destination.parent.mkdir(parents=True, exist_ok=True)

@@ -51,7 +51,7 @@ def stock_moves_by_location(
     rows = store.query_all(
         "SELECT l.code AS code, l.name AS name, l.kind AS kind, count(*) AS moves,"
         " sum(abs(m.quantity)) AS quantity,"
-        " coalesce(sum(abs(m.quantity) * p.unit_cost_cents), 0) AS cost"
+        " coalesce(sum(abs(m.quantity) * m.unit_cost_cents), 0) AS cost"
         " FROM stock_moves m"
         " JOIN parts p ON p.id = m.part_id"
         " JOIN stock_locations l ON l.id = m.location_id"
@@ -97,7 +97,7 @@ def stock_moves(store: Store, *, days: int = 30, until: date | None = None) -> M
     start, end = bounds(store, days=days, until=until)
     rows = store.query_all(
         "SELECT m.kind AS kind, count(*) AS moves, sum(abs(m.quantity)) AS quantity,"
-        " coalesce(sum(abs(m.quantity) * p.unit_cost_cents), 0) AS cost"
+        " coalesce(sum(abs(m.quantity) * m.unit_cost_cents), 0) AS cost"
         " FROM stock_moves m JOIN parts p ON p.id = m.part_id"
         " WHERE m.recorded_at >= ? AND m.recorded_at < ?"
         " GROUP BY m.kind ORDER BY quantity DESC, m.kind",
@@ -143,7 +143,7 @@ def stock_moves_by_part(
     rows = store.query_all(
         "SELECT p.sku AS sku, p.name AS name, count(*) AS moves,"
         " sum(abs(m.quantity)) AS quantity,"
-        " coalesce(sum(abs(m.quantity) * p.unit_cost_cents), 0) AS cost"
+        " coalesce(sum(abs(m.quantity) * m.unit_cost_cents), 0) AS cost"
         " FROM stock_moves m JOIN parts p ON p.id = m.part_id"
         " WHERE m.recorded_at >= ? AND m.recorded_at < ?"
         " GROUP BY p.id, p.sku, p.name"
@@ -184,9 +184,9 @@ def stock_moves_by_month(
     """
     start, end = bounds(store, days=days, until=until)
     rows = store.query_all(
-        "SELECT substr(m.recorded_at, 1, 7) AS month, count(*) AS moves,"
+        "SELECT substr(desk_day(m.recorded_at), 1, 7) AS month, count(*) AS moves,"
         " sum(abs(m.quantity)) AS quantity,"
-        " coalesce(sum(abs(m.quantity) * p.unit_cost_cents), 0) AS cost"
+        " coalesce(sum(abs(m.quantity) * m.unit_cost_cents), 0) AS cost"
         " FROM stock_moves m JOIN parts p ON p.id = m.part_id"
         " WHERE m.recorded_at >= ? AND m.recorded_at < ?"
         " GROUP BY month ORDER BY month DESC",

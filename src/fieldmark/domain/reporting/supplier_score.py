@@ -152,12 +152,12 @@ def supplier_scores(store: Store, *, window: Window) -> SupplierScoreReport:
         row.text("code"): (row.integer("arrived"), row.integer("on_time"))
         for row in store.query_all(
             "SELECT s.code AS code, count(*) AS arrived,"
-            " sum(CASE WHEN julianday(substr(o.received_on, 1, 10))"
+            " sum(CASE WHEN julianday(desk_day(o.received_on))"
             " - julianday(o.ordered_on) <= s.lead_days THEN 1 ELSE 0 END) AS on_time"
             " FROM purchase_orders o JOIN suppliers s ON s.id = o.supplier_id"
             " WHERE o.status = 'received' AND o.ordered_on IS NOT NULL"
             " AND o.received_on IS NOT NULL"
-            " AND substr(o.received_on, 1, 10) BETWEEN ? AND ?"
+            " AND desk_day(o.received_on) BETWEEN ? AND ?"
             " GROUP BY s.id, s.code",
             (window.since, window.until),
         )
@@ -207,22 +207,22 @@ def supplier_scores_by_month(store: Store, *, window: Window) -> list[MonthScore
     supplier page.
     """
     rows = store.query_all(
-        "SELECT substr(coalesce(o.ordered_on, substr(o.created_at, 1, 10)), 1, 7) AS month,"
+        "SELECT substr(coalesce(o.ordered_on, desk_day(o.created_at)), 1, 7) AS month,"
         " count(DISTINCT o.id) AS orders,"
         " coalesce(sum(l.quantity * l.unit_cost_cents), 0) AS ordered,"
         " count(DISTINCT CASE WHEN o.status = 'received' THEN o.id END) AS arrived,"
         " cast(round(avg(CASE WHEN o.received_on IS NOT NULL THEN"
-        " julianday(substr(o.received_on, 1, 10)) - julianday(o.ordered_on) END)) AS INTEGER)"
+        " julianday(desk_day(o.received_on)) - julianday(o.ordered_on) END)) AS INTEGER)"
         " AS average,"
         " sum(CASE WHEN o.status = 'received' AND o.received_on IS NOT NULL"
-        " AND julianday(substr(o.received_on, 1, 10)) - julianday(o.ordered_on) <= s.lead_days"
+        " AND julianday(desk_day(o.received_on)) - julianday(o.ordered_on) <= s.lead_days"
         " THEN 1 ELSE 0 END) AS on_time,"
         " count(DISTINCT CASE WHEN o.status = 'received' AND o.received_on IS NOT NULL"
         " THEN o.id END) AS timed"
         " FROM purchase_orders o JOIN suppliers s ON s.id = o.supplier_id"
         " LEFT JOIN purchase_order_lines l ON l.purchase_order_id = o.id"
         " WHERE o.status <> 'cancelled'"
-        " AND coalesce(o.ordered_on, substr(o.created_at, 1, 10)) BETWEEN ? AND ?"
+        " AND coalesce(o.ordered_on, desk_day(o.created_at)) BETWEEN ? AND ?"
         " GROUP BY month ORDER BY month DESC",
         (window.since, window.until),
     )

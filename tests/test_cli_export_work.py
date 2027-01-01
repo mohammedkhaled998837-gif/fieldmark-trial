@@ -8,14 +8,16 @@ from pathlib import Path
 
 import pytest
 
+from tests.desk_day import complete_on
+
 Run = Callable[..., tuple[int, str, str]]
 
 
 def _today() -> str:
     """Today as the book reads it: a UTC day, never the machine's local date."""
-    from datetime import datetime, timezone
+    from tests.desk_day import OPENING
 
-    return datetime.now(timezone.utc).date().isoformat()
+    return OPENING.date().isoformat()
 
 
 def _job(run: Run) -> None:
@@ -505,7 +507,7 @@ def test_refunds_can_be_written_out_for_a_spreadsheet(prepared: Run, tmp_path: P
         "--rate",
         "85.00",
     )
-    prepared("workorder", "complete", "WO-1", "--note", "fan replaced")
+    complete_on(prepared, "2026-03-02", "WO-1", "fan replaced")
     prepared("invoice", "workorder", "WO-1", "--number", "INV-RF", "--tax-rate", "19")
     prepared("invoice", "issue", "INV-RF", "--on", "2026-03-02")
     prepared(
@@ -553,7 +555,7 @@ def test_payments_and_credits_can_be_written_out(prepared: Run, tmp_path: Path) 
         "--rate",
         "80.00",
     )
-    prepared("workorder", "complete", "WO-1", "--note", "fixed")
+    complete_on(prepared, "2026-03-02", "WO-1", "fixed")
     prepared("invoice", "workorder", "WO-1", "--number", "INV-PC", "--tax-rate", "19")
     prepared("invoice", "issue", "INV-PC", "--on", "2026-03-02")
     prepared(
@@ -604,7 +606,7 @@ def test_a_money_list_keeps_its_totals_in_the_json(prepared: Run) -> None:
         "--rate",
         "85.00",
     )
-    prepared("workorder", "complete", "WO-1", "--note", "fan replaced")
+    complete_on(prepared, "2026-03-02", "WO-1", "fan replaced")
     prepared("invoice", "workorder", "WO-1", "--number", "INV-J", "--tax-rate", "19")
     prepared("invoice", "issue", "INV-J", "--on", "2026-03-02")
     prepared(
@@ -758,7 +760,7 @@ def test_invoices_payments_and_credits_can_be_narrowed(prepared: Run, tmp_path: 
         "--rate",
         "85.00",
     )
-    prepared("workorder", "complete", "WO-1", "--note", "fan replaced")
+    complete_on(prepared, "2026-03-02", "WO-1", "fan replaced")
     status, _, err = prepared(
         "invoice", "workorder", "WO-1", "--number", "INV-N", "--tax-rate", "19"
     )
@@ -811,7 +813,7 @@ def test_a_zero_in_an_export_is_a_zero(prepared: Run, tmp_path: Path) -> None:
         "--rate",
         "85.00",
     )
-    prepared("workorder", "complete", "WO-1", "--note", "fan replaced")
+    complete_on(prepared, "2026-03-02", "WO-1", "fan replaced")
     prepared("invoice", "workorder", "WO-1", "--number", "INV-Z", "--tax-rate", "0")
     prepared("invoice", "issue", "INV-Z", "--on", "2026-03-02")
 
@@ -978,7 +980,7 @@ def test_a_report_with_rows_still_answers_in_json(prepared: Run) -> None:
         "--rate",
         "85.00",
     )
-    prepared("workorder", "complete", "WO-1", "--note", "fan replaced")
+    complete_on(prepared, "2026-03-02", "WO-1", "fan replaced")
     prepared("invoice", "workorder", "WO-1", "--number", "INV-R", "--tax-rate", "19")
     prepared("invoice", "issue", "INV-R", "--on", "2026-03-02")
     prepared("stock", "add-location", "--code", "WH-B", "--name", "Back", "--kind", "warehouse")
@@ -1109,7 +1111,7 @@ def test_overdue_can_be_read_across_the_whole_book(prepared: Run) -> None:
         "--rate",
         "85.00",
     )
-    prepared("workorder", "complete", "WO-1", "--note", "fan replaced")
+    complete_on(prepared, "2026-03-02", "WO-1", "fan replaced")
     prepared("invoice", "workorder", "WO-1", "--number", "INV-L", "--tax-rate", "19")
     prepared("invoice", "issue", "INV-L", "--on", "2026-03-02")
 
@@ -1151,7 +1153,7 @@ def test_an_invoice_shows_the_notes_credited_against_it(prepared: Run) -> None:
         "--rate",
         "85.00",
     )
-    prepared("workorder", "complete", "WO-1", "--note", "fan replaced")
+    complete_on(prepared, "2026-03-02", "WO-1", "fan replaced")
     prepared("invoice", "workorder", "WO-1", "--number", "INV-C", "--tax-rate", "19")
     prepared("invoice", "issue", "INV-C", "--on", "2026-03-02")
     prepared(
@@ -1700,7 +1702,7 @@ def test_aged_debt_can_be_read_one_account_at_a_time(prepared: Run) -> None:
         "--rate",
         "85.00",
     )
-    prepared("workorder", "complete", "WO-1", "--note", "fan replaced")
+    complete_on(prepared, "2026-03-02", "WO-1", "fan replaced")
     prepared("invoice", "workorder", "WO-1", "--number", "INV-AG", "--tax-rate", "19")
     prepared("invoice", "issue", "INV-AG", "--on", "2026-03-02")
 
@@ -1951,7 +1953,7 @@ def test_retention_says_which_accounts_went_quiet(prepared: Run) -> None:
         "--rate",
         "85.00",
     )
-    prepared("workorder", "complete", "WO-1", "--note", "fan replaced")
+    complete_on(prepared, "2026-03-02", "WO-1", "fan replaced")
     prepared("invoice", "workorder", "WO-1", "--number", "INV-RT", "--tax-rate", "19")
     prepared("invoice", "issue", "INV-RT", "--on", "2026-03-02")
     prepared("customer", "add", "--code", "NEWB", "--name", "Newcomer")
@@ -2079,7 +2081,7 @@ def test_a_closed_job_nobody_billed_is_named(prepared: Run) -> None:
         "--rate",
         "85.00",
     )
-    prepared("workorder", "complete", "WO-1", "--note", "fan replaced")
+    complete_on(prepared, "2026-03-02", "WO-1", "fan replaced")
 
     status, out, err = prepared("--json", "report", "unbilled", "--days", "3650")
     assert status == 0, err
@@ -2205,7 +2207,7 @@ def test_cash_can_be_read_one_method_at_a_time(prepared: Run) -> None:
         "--rate",
         "85.00",
     )
-    prepared("workorder", "complete", "WO-1", "--note", "fan replaced")
+    complete_on(prepared, "2026-03-02", "WO-1", "fan replaced")
     prepared("invoice", "workorder", "WO-1", "--number", "INV-M", "--tax-rate", "19")
     prepared("invoice", "issue", "INV-M", "--on", "2026-03-02")
     prepared(
@@ -2258,7 +2260,7 @@ def test_the_money_in_can_be_read_by_month(prepared: Run, tmp_path: Path) -> Non
         "--rate",
         "85.00",
     )
-    prepared("workorder", "complete", "WO-1", "--note", "fan replaced")
+    complete_on(prepared, "2026-03-02", "WO-1", "fan replaced")
     prepared("invoice", "workorder", "WO-1", "--number", "INV-PM", "--tax-rate", "19")
     prepared("invoice", "issue", "INV-PM", "--on", "2026-03-02")
     prepared(
@@ -2306,7 +2308,7 @@ def test_the_refunds_can_be_read_by_the_way_the_money_left(prepared: Run, tmp_pa
         "--rate",
         "85.00",
     )
-    prepared("workorder", "complete", "WO-1", "--note", "fan replaced")
+    complete_on(prepared, "2026-03-02", "WO-1", "fan replaced")
     prepared("invoice", "workorder", "WO-1", "--number", "INV-RM", "--tax-rate", "19")
     prepared("invoice", "issue", "INV-RM", "--on", "2026-03-02")
     prepared(
@@ -2367,7 +2369,7 @@ def test_credits_and_refunds_can_be_read_by_reason(prepared: Run) -> None:
         "--rate",
         "85.00",
     )
-    prepared("workorder", "complete", "WO-1", "--note", "fan replaced")
+    complete_on(prepared, "2026-03-02", "WO-1", "fan replaced")
     prepared("invoice", "workorder", "WO-1", "--number", "INV-RS", "--tax-rate", "19")
     prepared("invoice", "issue", "INV-RS", "--on", "2026-03-02")
     for number, amount in (("CN-1", "10.00"), ("CN-2", "5.00")):
@@ -3083,7 +3085,7 @@ def test_each_kind_of_job_says_what_it_left(prepared: Run, tmp_path: Path) -> No
         "--rate",
         "80.00",
     )
-    prepared("workorder", "complete", "WO-1", "--note", "fixed")
+    complete_on(prepared, "2026-03-02", "WO-1", "fixed")
     prepared("invoice", "workorder", "WO-1", "--number", "INV-MIX", "--tax-rate", "0")
     prepared("invoice", "issue", "INV-MIX", "--on", "2026-03-02")
 
@@ -3325,7 +3327,7 @@ def test_a_jobs_money_is_shared_across_the_people_who_did_it(prepared: Run, tmp_
         "--rate",
         "80.00",
     )
-    prepared("workorder", "complete", "WO-1", "--note", "fixed")
+    complete_on(prepared, "2026-03-02", "WO-1", "fixed")
     prepared("invoice", "workorder", "WO-1", "--number", "INV-JM", "--tax-rate", "0")
     prepared("invoice", "issue", "INV-JM", "--on", "2026-03-02")
 
@@ -3622,7 +3624,7 @@ def test_the_late_money_gathers_by_account(prepared: Run) -> None:
         "85.00",
     )
     assert status == 0, err
-    prepared("workorder", "complete", "WO-1", "--note", "done")
+    complete_on(prepared, "2026-03-02", "WO-1", "done")
     prepared("invoice", "workorder", "WO-1", "--number", "INV-LATE", "--tax-rate", "0")
     prepared("invoice", "issue", "INV-LATE", "--on", "2026-03-02")
 
@@ -3816,7 +3818,7 @@ def test_the_money_received_gathers_by_account(prepared: Run) -> None:
         "85.00",
     )
     assert status == 0, err
-    prepared("workorder", "complete", "WO-1", "--note", "done")
+    complete_on(prepared, "2026-03-02", "WO-1", "done")
     prepared("invoice", "workorder", "WO-1", "--number", "INV-PAY", "--tax-rate", "0")
     prepared("invoice", "issue", "INV-PAY", "--on", "2026-03-02")
     status, _, err = prepared(
@@ -3862,7 +3864,7 @@ def test_the_money_back_gathers_by_account(prepared: Run) -> None:
         "85.00",
     )
     assert status == 0, err
-    prepared("workorder", "complete", "WO-1", "--note", "done")
+    complete_on(prepared, "2026-03-02", "WO-1", "done")
     prepared("invoice", "workorder", "WO-1", "--number", "INV-RF", "--tax-rate", "0")
     prepared("invoice", "issue", "INV-RF", "--on", "2026-03-02")
     prepared(
@@ -3912,7 +3914,7 @@ def test_the_credit_notes_gather_by_account(prepared: Run) -> None:
         "85.00",
     )
     assert status == 0, err
-    prepared("workorder", "complete", "WO-1", "--note", "done")
+    complete_on(prepared, "2026-03-02", "WO-1", "done")
     prepared("invoice", "workorder", "WO-1", "--number", "INV-CR", "--tax-rate", "0")
     prepared("invoice", "issue", "INV-CR", "--on", "2026-03-02")
     status, _, err = prepared(
@@ -4034,7 +4036,7 @@ def _billed_customer(
         "--rate",
         rate,
     )
-    run("workorder", "complete", order, "--note", "fixed")
+    complete_on(run, on, order, "fixed")
     run("invoice", "workorder", order, "--number", number, "--tax-rate", tax_rate)
     run("invoice", "issue", number, "--on", on)
     if paid != "0.00":
@@ -6005,7 +6007,7 @@ def test_the_late_money_gathers_under_the_month_it_was_due(prepared: Run) -> Non
         "85.00",
     )
     assert status == 0, err
-    prepared("workorder", "complete", "WO-1", "--note", "done")
+    complete_on(prepared, "2026-03-02", "WO-1", "done")
     prepared("invoice", "workorder", "WO-1", "--number", "INV-MON", "--tax-rate", "0")
     prepared("invoice", "issue", "INV-MON", "--on", "2026-03-02")
 

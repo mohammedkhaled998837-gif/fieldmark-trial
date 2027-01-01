@@ -9,6 +9,7 @@ import click
 from fieldmark.cli.context import CliContext
 from fieldmark.cli.output import emit_report
 from fieldmark.cli.report import group
+from fieldmark.cli.resolve import customer as resolve_customer
 from fieldmark.db.store import Store
 from fieldmark.domain.contracts import ContractRepository
 from fieldmark.domain.reporting import (
@@ -64,7 +65,7 @@ def _revenue_by_customer(context: CliContext, store: Store, months: int) -> None
     emit_report(
         context,
         gathered,
-        ("CUSTOMER", "NAME", "BILLED", "CREDITED", "NET", "COLLECTED"),
+        ("CUSTOMER", "NAME", "BILLED", "CREDITED", "NET", "COLLECTED", "REFUNDED", "CASH"),
         lambda row: (
             row.code,
             row.name,
@@ -72,6 +73,8 @@ def _revenue_by_customer(context: CliContext, store: Store, months: int) -> None
             format_money(row.credited_cents),
             format_money(row.net_cents),
             format_money(row.collected_cents),
+            format_money(row.refunded_cents),
+            format_money(row.cash_cents),
         ),
         "nothing billed yet",
         totals={
@@ -80,6 +83,8 @@ def _revenue_by_customer(context: CliContext, store: Store, months: int) -> None
             "credited_cents": sum(row.credited_cents for row in gathered),
             "net_cents": sum(row.net_cents for row in gathered),
             "collected_cents": collected,
+            "refunded_cents": sum(row.refunded_cents for row in gathered),
+            "cash_cents": sum(row.cash_cents for row in gathered),
         },
         summary=(
             f"{len(gathered)} accounts over {months} months, billed"
@@ -144,28 +149,42 @@ def show_revenue(context: CliContext, months: int, by_customer: bool) -> int:
     help="How many months back to show.",
 )
 @click.option("--contract", default=None, help="One contract, by code.")
+@click.option("--until", default=None, help="Last day of the report, YYYY-MM-DD.")
+@click.option("--customer", default=None, help="One account, by code.")
 @click.pass_obj
-def show_earned(context: CliContext, months: int, contract: str | None) -> int:
+def show_earned(
+    context: CliContext, months: int, contract: str | None, until: str | None, customer: str | None
+) -> int:
     """What each month earned, against what it billed."""
     store = context.store()
-    one = None
-    if contract:
-        matches = [
-            row for row in ContractRepository(store).list_all() if row.code == contract.upper()
-        ]
-        if not matches:
-            raise click.UsageError(f"no contract with code {contract}")
-        one = matches[0].id
-    rows = earned_by_month(store, months=months, contract_id=one)
+    owner = resolve_customer(store, customer).id if customer else None
+    one = _contract_id(store, owner, contract)
+    rows = earned_by_month(
+        store,
+        months=months,
+        contract_id=one,
+        customer_id=owner,
+        until=store.today() if until else None,
+    )
+    show_tax = any(row.credited_tax_cents for row in rows)
     emit_report(
         context,
         rows,
-        ("MONTH", "INVOICED", "EARNED", "CREDITED", "NET EARNED", "DEFERRED"),
+        (
+            "MONTH",
+            "INVOICED",
+            "EARNED",
+            "CREDITED",
+            *(("CREDIT TAX",) if show_tax else ()),
+            "NET EARNED",
+            "DEFERRED",
+        ),
         lambda row: (
             row.month,
             format_money(row.invoiced_cents),
             format_money(row.earned_cents),
             format_money(row.credited_cents),
+            *((format_money(row.credited_tax_cents),) if show_tax else ()),
             format_money(row.net_earned_cents),
             format_money(row.deferred_cents),
         ),
@@ -174,6 +193,7 @@ def show_earned(context: CliContext, months: int, contract: str | None) -> int:
             "invoiced_cents": sum(row.invoiced_cents for row in rows),
             "earned_cents": sum(row.earned_cents for row in rows),
             "credited_cents": sum(row.credited_cents for row in rows),
+            "credited_tax_cents": sum(row.credited_tax_cents for row in rows),
             "net_earned_cents": sum(row.net_earned_cents for row in rows),
             "deferred_cents": sum(row.deferred_cents for row in rows),
         },
@@ -216,3 +236,18 @@ def show_cash(context: CliContext, months: int) -> int:
         },
     )
     return 0
+
+
+def _contract_id(store: Store, owner: str | None, contract: str | None) -> str | None:
+    if not contract:
+        return None
+    matches = [
+        row.id
+        for row in ContractRepository(store).list_all()
+        if row.code == contract.upper() and (owner is None or row.customer_id == owner)
+    ]
+    if not matches:
+        raise click.UsageError(f"no contract with code {contract}")
+    if len(matches) > 1:
+        raise click.UsageError(f"Several accounts use {contract}. Add --customer CODE.")
+    return matches[0]

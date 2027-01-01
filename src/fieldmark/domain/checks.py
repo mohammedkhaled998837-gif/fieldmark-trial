@@ -13,10 +13,12 @@ from dataclasses import dataclass, field
 
 from fieldmark.db.store import Store
 from fieldmark.domain.billing_reads import (
+    ADJUSTMENT_SQL,
     CREDITED_CENTS_SQL,
     PAID_CENTS_SQL,
     REFUNDED_CENTS_SQL,
     SETTLED_CENTS_SQL,
+    cash_sql,
     not_void_sql,
 )
 from fieldmark.domain.sql import fill
@@ -83,11 +85,17 @@ RULES: tuple[tuple[str, str], ...] = (
         "invoice settled above its total",
         fill(
             "SELECT i.number AS reference,"
-            " cast({settled} - i.total_cents AS TEXT) || ' cents over' AS detail"
+            " cast({settled} - i.total_cents - {change} AS TEXT) || ' cents over' AS detail"
             " FROM invoices i WHERE {not_void} AND {settled} > i.total_cents"
+            " + (SELECT coalesce(sum(max(0,a.amount_cents+a.tax_cents)),0)"
+            " FROM corrections a WHERE a.invoice_id=i.id)"
+            " + (SELECT coalesce(sum(c.amount_cents),0) FROM credit_notes c"
+            " WHERE c.invoice_id=i.id AND c.reversed_at IS NULL AND c.issued_on>="
+            " (SELECT max(p.received_on) FROM payment_events p WHERE p.invoice_id=i.id))"
             " ORDER BY i.number",
             not_void=not_void_sql(),
             settled=SETTLED_CENTS_SQL,
+            change=ADJUSTMENT_SQL,
         ),
     ),
     (
@@ -109,10 +117,11 @@ RULES: tuple[tuple[str, str], ...] = (
         "credit notes above what was billed",
         fill(
             "SELECT i.number AS reference,"
-            " cast({credited} - i.total_cents AS TEXT) || ' cents over' AS detail"
-            " FROM invoices i WHERE {not_void} AND {credited} > i.total_cents"
+            " cast({credited} - i.total_cents - {change} AS TEXT) || ' cents over' AS detail"
+            " FROM invoices i WHERE {not_void} AND {credited} > i.total_cents + {change}"
             " ORDER BY i.number",
             credited=CREDITED_CENTS_SQL,
+            change=ADJUSTMENT_SQL,
             not_void=not_void_sql(),
         ),
     ),
@@ -120,7 +129,7 @@ RULES: tuple[tuple[str, str], ...] = (
         "refund dated before its invoice",
         fill(
             "SELECT i.number AS reference, r.paid_on || ' before ' || i.issued_on AS detail"
-            " FROM refunds r JOIN invoices i ON i.id = r.invoice_id"
+            " FROM refund_events r JOIN invoices i ON i.id = r.invoice_id"
             " WHERE {not_void} AND i.issued_on IS NOT NULL AND r.paid_on < i.issued_on"
             " ORDER BY i.number",
             not_void=not_void_sql(),
@@ -128,9 +137,12 @@ RULES: tuple[tuple[str, str], ...] = (
     ),
     (
         "payment on a void invoice",
-        "SELECT i.number AS reference, p.received_on AS detail FROM payments p"
-        " JOIN invoices i ON i.id = p.invoice_id WHERE i.status = 'void'"
-        " ORDER BY i.number",
+        fill(
+            "SELECT i.number AS reference, p.received_on AS detail FROM payment_events p"
+            " JOIN invoices i ON i.id = p.invoice_id WHERE NOT {cash}"
+            " ORDER BY i.number",
+            cash=cash_sql(),
+        ),
     ),
     (
         "refund above the money received",
@@ -147,7 +159,7 @@ RULES: tuple[tuple[str, str], ...] = (
         "payment dated before its invoice",
         fill(
             "SELECT i.number AS reference, p.received_on || ' before ' || i.issued_on AS detail"
-            " FROM payments p JOIN invoices i ON i.id = p.invoice_id"
+            " FROM payment_events p JOIN invoices i ON i.id = p.invoice_id"
             " WHERE {not_void} AND i.issued_on IS NOT NULL AND p.received_on < i.issued_on"
             " ORDER BY i.number",
             not_void=not_void_sql(),
@@ -165,9 +177,12 @@ RULES: tuple[tuple[str, str], ...] = (
     ),
     (
         "refund on a void invoice",
-        "SELECT i.number AS reference, r.paid_on AS detail FROM refunds r"
-        " JOIN invoices i ON i.id = r.invoice_id WHERE i.status = 'void'"
-        " ORDER BY i.number",
+        fill(
+            "SELECT i.number AS reference, r.paid_on AS detail FROM refund_events r"
+            " JOIN invoices i ON i.id = r.invoice_id WHERE NOT {cash}"
+            " ORDER BY i.number",
+            cash=cash_sql(),
+        ),
     ),
     (
         "closed job with nothing billed",
@@ -175,7 +190,7 @@ RULES: tuple[tuple[str, str], ...] = (
             "SELECT w.code AS reference, w.completed_at AS detail FROM work_orders w"
             " WHERE w.status IN ('completed', 'invoiced') AND w.completed_at IS NOT NULL"
             " AND NOT EXISTS (SELECT 1 FROM invoice_lines l JOIN invoices i ON i.id = l.invoice_id"
-            " WHERE l.work_order_id = w.id AND {not_void})"
+            " WHERE l.work_order_id = w.id AND i.issued_on IS NOT NULL AND {not_void})"
             " ORDER BY w.completed_at",
             not_void=not_void_sql(),
         ),
@@ -184,16 +199,17 @@ RULES: tuple[tuple[str, str], ...] = (
         "invoice over thirty days old with nothing collected",
         fill(
             "SELECT i.number AS reference,"
-            " i.issued_on || ', ' || cast(cast(julianday('now') - julianday(i.issued_on)"
-            " AS INTEGER) AS TEXT) || ' days, ' || cast(i.total_cents AS TEXT)"
+            " i.issued_on || ', ' || cast(cast(julianday(?1) - julianday(i.issued_on)"
+            " AS INTEGER) AS TEXT) || ' days, ' || cast(i.total_cents + {change} AS TEXT)"
             " || ' cents owed' AS detail"
             " FROM invoices i WHERE {not_void} AND i.status = 'issued'"
-            " AND i.issued_on IS NOT NULL AND i.total_cents > 0"
+            " AND i.issued_on IS NOT NULL AND i.total_cents + {change} > 0"
             " AND {settled} = 0"
-            " AND julianday('now') - julianday(i.issued_on) > 30"
+            " AND julianday(?1) - julianday(i.issued_on) > 30"
             " ORDER BY i.issued_on",
             not_void=not_void_sql(),
             settled=SETTLED_CENTS_SQL,
+            change=ADJUSTMENT_SQL,
         ),
     ),
     (
@@ -232,7 +248,7 @@ RULES: tuple[tuple[str, str], ...] = (
     (
         "contract still active after its end date",
         "SELECT c.code AS reference, c.ends_on AS detail FROM service_contracts c"
-        " WHERE c.status = 'active' AND c.ends_on < date('now') ORDER BY c.code",
+        " WHERE c.status = 'active' AND c.ends_on < ? ORDER BY c.code",
     ),
     (
         "accepted quote with no job behind it",
@@ -269,7 +285,9 @@ def run_checks(store: Store, *, limit: int = 200, rule: str | None = None) -> Ch
         raise ValueError(f"no rule called {rule}; the rules are: {', '.join(rule_names())}")
     findings: list[Finding] = []
     for rule, statement in chosen:
-        for row in store.query_all(statement):
+        for row in store.query_all(
+            statement, (store.today().isoformat(),) if "?" in statement else ()
+        ):
             findings.append(
                 Finding(
                     rule=rule,

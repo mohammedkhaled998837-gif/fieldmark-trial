@@ -26,6 +26,8 @@ from fieldmark.domain.contract_terms import (
     prorate_slice,
 )
 from fieldmark.domain.sql import fill
+from fieldmark.domain.terms import in_force, price_on
+from fieldmark.domain.validation import check_iso_date
 from fieldmark.errors import ConflictError
 from fieldmark.ids import INVOICE_PERIOD
 
@@ -63,7 +65,15 @@ class ContractBilling:
             # between the read and the write billed a fee the agreement no
             # longer carried, or one that had already been taken off the book.
             contract = self._contracts.get(contract_id)
-            if contract.status not in {"active", "suspended", "expired"}:
+            if contract.status not in {"active", "suspended", "expired"} and not (
+                contract.status == "cancelled"
+                and in_force(
+                    self._store,
+                    contract.id,
+                    date.fromisoformat(check_iso_date(last, field="to") or ""),
+                    contract.status,
+                )
+            ):
                 raise ConflictError(
                     "only a contract that has been in force can be billed",
                     id=contract_id,
@@ -88,7 +98,7 @@ class ContractBilling:
                 # charged exactly once: a period billed in weeks still comes to its
                 # fee, and a range that starts mid-period charges the part it covers.
                 amount = prorate_slice(
-                    contract.price_cents,
+                    price_on(self._store, contract_id, "fee", period_start, contract.price_cents),
                     before=days_between(period_start, charged_from),
                     taken=used,
                     total=days,
@@ -146,16 +156,21 @@ class ContractBilling:
             ),
             (contract_id,),
         )
-        for period_start, period_end in wanted:
-            for row in rows:
-                taken = (
-                    date.fromisoformat(row.text("period_start")),
-                    date.fromisoformat(row.text("period_end")),
-                )
-                if overlap_days((period_start, period_end), taken) > 0:
-                    raise ConflictError(
-                        "that period is already on an invoice",
-                        id=contract_id,
-                        number=row.text("number"),
-                        period_start=period_start.isoformat(),
-                    )
+        conflicts: dict[str, date] = {}
+        for row in rows:
+            taken = (
+                date.fromisoformat(row.text("period_start")),
+                date.fromisoformat(row.text("period_end")),
+            )
+            for period in wanted:
+                if overlap_days(period, taken) > 0:
+                    conflicts.setdefault(row.text("number"), period[0])
+        if conflicts:
+            numbers = sorted(conflicts, key=lambda number: (conflicts[number], number))
+            steps = ", ".join(f"invoice show {number}" for number in numbers)
+            raise ConflictError(
+                f"that period is already on an invoice. Use {steps} to check the covered dates",
+                id=contract_id,
+                number=numbers[0],
+                period_start=conflicts[numbers[0]].isoformat(),
+            )

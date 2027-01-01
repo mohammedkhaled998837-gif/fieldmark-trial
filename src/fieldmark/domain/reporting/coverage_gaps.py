@@ -10,14 +10,14 @@ the periods rather than inventing a figure for them.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 
 from fieldmark.clock import local_day
 from fieldmark.db.store import Store
-from fieldmark.domain.billing_reads import not_void_sql
+from fieldmark.domain.contract_terms import uncovered
 from fieldmark.domain.contracts import ContractRepository
 from fieldmark.domain.customers import CustomerRepository
-from fieldmark.domain.sql import fill
+from fieldmark.domain.terms import in_force
 
 
 @dataclass(frozen=True)
@@ -83,20 +83,6 @@ class GapReport:
         return sum(row.missing for row in self.rows)
 
 
-def _billed_periods(store: Store, contract_id: str) -> set[tuple[str, str]]:
-    """The periods a live invoice has taken for this contract."""
-    rows = store.query_all(
-        fill(
-            "SELECT p.period_start AS start, p.period_end AS finish FROM invoice_periods p"
-            " JOIN invoices i ON i.id = p.invoice_id"
-            " WHERE p.contract_id = ? AND {not_void}",
-            not_void=not_void_sql(),
-        ),
-        (contract_id,),
-    )
-    return {(row.text("start"), row.text("finish")) for row in rows}
-
-
 def billing_gaps(store: Store, *, as_of: date | None = None) -> GapReport:
     """Which contract periods came due by the day and were never billed."""
     today = as_of or local_day(store.clock.now(), store.zone)
@@ -104,19 +90,26 @@ def billing_gaps(store: Store, *, as_of: date | None = None) -> GapReport:
     codes = {account.id: account.code for account in CustomerRepository(store).list_all()}
     gaps = []
     for contract in contracts.list_all():
-        if contract.status != "active":
+        if not in_force(
+            store,
+            contract.id,
+            min(contract.end_date, today),
+            contract.status,
+            start=contract.starts_on,
+            end=contract.ends_on,
+        ):
             continue
         if contract.start_date > today:
             continue
         due = contracts.billing_periods(
             contract.id, first=contract.starts_on, last=today.isoformat()
         )
-        billed = _billed_periods(store, contract.id)
-        missing = [
-            (start.isoformat(), finish.isoformat())
-            for start, finish in due
-            if (start.isoformat(), finish.isoformat()) not in billed
-        ]
+        billed = contracts.issued_periods(contract.id, today)
+        missing = []
+        for start, finish in due:
+            slices = uncovered(start, min(finish, contract.end_date + timedelta(days=1)), billed)
+            if slices:
+                missing.append(slices[0][0].isoformat())
         gaps.append(
             BillingGap(
                 code=contract.code,
@@ -125,7 +118,7 @@ def billing_gaps(store: Store, *, as_of: date | None = None) -> GapReport:
                 due=len(due),
                 billed=len(due) - len(missing),
                 missing=len(missing),
-                oldest_missing=min(missing)[0] if missing else None,
+                oldest_missing=min(missing) if missing else None,
             )
         )
     gaps.sort(key=lambda row: (-row.missing, row.code))

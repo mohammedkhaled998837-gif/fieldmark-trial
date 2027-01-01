@@ -8,6 +8,7 @@ import pytest
 
 from fieldmark.domain.reporting import Reporter, measure
 from fieldmark.money import format_money
+from tests.desk_day import advance_to
 from tests.support import _booked_job, _invoice, _issued, _job
 
 UTC = timezone.utc
@@ -105,6 +106,7 @@ def test_margin_subtracts_parts_and_labour_cost(store, account, site, contract) 
     lifecycle.complete(order.id, resolution_note="Replaced the filter")
     billing = BillingService(store)
     invoice = billing.invoice_work_order(order.id, number="INV-1")
+    advance_to(store, "2026-03-03")
     billing.issue(invoice.id, issued_on="2026-03-03")
 
     measured = margin(store, contract.id)
@@ -133,8 +135,11 @@ def test_an_unpaid_invoice_past_its_date_shows_as_overdue(store, account, site, 
     from fieldmark.domain.technicians import TechnicianRepository
 
     technician = TechnicianRepository(store).create(code="T-09", name="Nadia Haddad")
-    order, lifecycle = _booked_job(store, account, site, contract, technician, code="WO-11")
-    lifecycle.complete(order.id, resolution_note="Fixed the control board")
+    from tests.support import work_day
+
+    with work_day(store, "2026-03-01"):
+        order, lifecycle = _booked_job(store, account, site, contract, technician, code="WO-11")
+        lifecycle.complete(order.id, resolution_note="Fixed the control board")
     billing = BillingService(store)
     invoice = billing.invoice_work_order(order.id, number="INV-7")
     billing.issue(invoice.id, issued_on="2026-03-01")
@@ -150,8 +155,11 @@ def test_an_invoice_not_yet_due_is_not_overdue(store, account, site, contract) -
     from fieldmark.domain.technicians import TechnicianRepository
 
     technician = TechnicianRepository(store).create(code="T-10", name="Omar Faruk")
-    order, lifecycle = _booked_job(store, account, site, contract, technician, code="WO-12")
-    lifecycle.complete(order.id, resolution_note="Fixed the control board")
+    from tests.support import work_day
+
+    with work_day(store, "2026-03-01"):
+        order, lifecycle = _booked_job(store, account, site, contract, technician, code="WO-12")
+        lifecycle.complete(order.id, resolution_note="Fixed the control board")
     billing = BillingService(store)
     invoice = billing.invoice_work_order(order.id, number="INV-8")
     billing.issue(invoice.id, issued_on="2026-03-01")
@@ -222,6 +230,7 @@ def test_job_cost_compares_billed_work_with_the_parts_it_used(
     lifecycle.complete(order.id, resolution_note="Swapped both filters")
     billing = BillingService(store)
     invoice = billing.invoice_work_order(order.id, number="INV-40")
+    advance_to(store, "2026-03-03")
     billing.issue(invoice.id, issued_on="2026-03-03")
     costed = job_cost(store, order.id)
     assert costed.parts_cost_cents == 3_000
@@ -236,8 +245,11 @@ def test_aged_debt_puts_late_money_in_the_right_bucket(store, account, site, con
     from fieldmark.domain.technicians import TechnicianRepository
 
     technician = TechnicianRepository(store).create(code="T-14", name="Ola Nagy")
-    order, lifecycle = _booked_job(store, account, site, contract, technician, code="WO-50")
-    lifecycle.complete(order.id, resolution_note="Fixed the control board")
+    from tests.support import work_day
+
+    with work_day(store, "2026-01-01"):
+        order, lifecycle = _booked_job(store, account, site, contract, technician, code="WO-50")
+        lifecycle.complete(order.id, resolution_note="Fixed the control board")
     billing = BillingService(store)
     invoice = billing.invoice_work_order(order.id, number="INV-50")
     billing.issue(invoice.id, issued_on="2026-01-01")
@@ -291,6 +303,7 @@ def test_a_statement_runs_a_balance_from_billed_to_paid(store, account, site, co
     billing = BillingService(store)
     invoice = billing.invoice_work_order(order.id, number="INV-60")
     billing.issue(invoice.id, issued_on="2026-03-02")
+    advance_to(store, "2026-03-05")
     billing.record_payment(
         invoice.id,
         amount_cents=5_000,
@@ -350,6 +363,7 @@ def test_revenue_lines_up_the_months(store, account, site, contract) -> None:
     billing = BillingService(store)
     invoice = billing.invoice_work_order(order.id, number="INV-90")
     billing.issue(invoice.id, issued_on="2026-03-02")
+    advance_to(store, "2026-03-10")
     billing.record_payment(invoice.id, amount_cents=1_000, received_on="2026-03-10", method="cash")
     rows = revenue_by_month(store, months=3)
     assert [row.month for row in rows] == ["2026-03"]
@@ -368,6 +382,7 @@ def test_the_monthly_pack_carries_the_money_that_went_back(store, account, contr
         contract.id, number="INV-MP1", first="2026-03-01", last="2026-03-31"
     )
     billing.issue(invoice.id, issued_on="2026-03-02")
+    advance_to(store, "2026-03-04")
     billing.record_payment(invoice.id, amount_cents=10_000, received_on="2026-03-03", method="cash")
     billing.record_refund(
         invoice.id, amount_cents=2_500, paid_on="2026-03-04", method="cash", reason="overpaid"

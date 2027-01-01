@@ -64,7 +64,7 @@ def held_stock(store: Store, *, as_of: date | None = None) -> HeldReport:
     today = as_of or local_day(store.clock.now(), store.zone)
     rows = store.query_all(
         "SELECT p.sku AS sku, p.name AS name, w.code AS work_order_code,"
-        " w.status AS job_state, substr(r.created_at, 1, 10) AS held_since,"
+        " w.status AS job_state, desk_day(r.created_at) AS held_since,"
         " r.quantity AS quantity, (r.quantity * p.unit_cost_cents) AS cost"
         " FROM part_reservations r JOIN parts p ON p.id = r.part_id"
         " JOIN work_orders w ON w.id = r.work_order_id"

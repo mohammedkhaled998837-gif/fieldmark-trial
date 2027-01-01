@@ -18,6 +18,7 @@ from datetime import date, timedelta
 
 from fieldmark.db.store import Store
 from fieldmark.domain.reporting.window import bounds, instants
+from fieldmark.domain.terms import in_force
 from fieldmark.domain.workorder_clock import WORKING_DAYS
 
 
@@ -90,12 +91,11 @@ def capacity_report(store: Store, *, days: int = 90, until: date | None = None) 
     start, end = bounds(store, days=days, until=until)
     worked = working_days_between(start, end)
     rows = store.query_all(
-        "SELECT t.code AS code, t.name AS name, t.daily_capacity_minutes AS capacity,"
+        "SELECT t.id,t.status,t.code AS code, t.name AS name, t.daily_capacity_minutes AS capacity,"
         " coalesce(sum(l.minutes), 0) AS booked,"
         " coalesce(sum(CASE WHEN l.billable = 1 THEN l.minutes ELSE 0 END), 0) AS billable"
         " FROM technicians t LEFT JOIN work_order_labour l"
         " ON l.technician_id = t.id AND l.started_at >= ? AND l.started_at < ?"
-        " WHERE t.status = 'active'"
         " GROUP BY t.id, t.code, t.name, t.daily_capacity_minutes"
         " ORDER BY t.code",
         instants(store, start, end),
@@ -110,6 +110,7 @@ def capacity_report(store: Store, *, days: int = 90, until: date | None = None) 
             billable_minutes=row.integer("billable"),
         )
         for row in rows
+        if in_force(store, row.text("id"), end, row.text("status")) or row.integer("booked")
     ]
     found.sort(key=lambda row: (row.used_bp, row.code))
     return CapacityReport(since=start.isoformat(), until=end.isoformat(), days=worked, rows=found)

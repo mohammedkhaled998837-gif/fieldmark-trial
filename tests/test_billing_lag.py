@@ -11,15 +11,14 @@ def test_the_billing_lag_counts_the_days_between_the_close_and_the_bill(
     """A fortnight between the visit and the bill is a fortnight of the trade's own money."""
     import json
 
-    _issued(
-        store,
-        account,
-        site,
-        contract,
-        code="WO-BL",
-        technician_code="T-BL",
-        issued_on="2026-03-16",
-    )
+    from fieldmark.domain.technicians import TechnicianRepository
+    from tests.desk_day import advance_to
+    from tests.support import _invoice
+
+    tech = TechnicianRepository(store).create(code="T-BL", name="Team")
+    billing, invoice = _invoice(store, account, site, contract, tech, code="WO-BL")
+    advance_to(store, "2026-03-16")
+    billing.issue(invoice.id, issued_on="2026-03-16")
 
     status, out, err = run("--json", "report", "billing-lag", "--days", "365")
     assert status == 0, err

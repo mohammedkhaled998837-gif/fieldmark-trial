@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests.desk_day import advance_to
+
 
 def _job(store, account, site, contract, *, code: str):
     """A work order on the contract, ready for whatever the test does to it."""
@@ -316,6 +318,7 @@ def test_an_invoice_old_and_unpaid_is_found(store, account, site, contract) -> N
 
     billing, invoice = _invoice_with_a_payment(store, account, site, contract)
 
+    advance_to(store, "2026-04-03")
     rules = run_checks(store).rules
     assert rules.get("invoice over thirty days old with nothing collected") == 1
 
@@ -355,7 +358,7 @@ def test_an_invoice_issued_today_is_not_yet_late(store, account, site, contract)
     lifecycle.complete(order.id, resolution_note="Fixed")
     billing = BillingService(store)
     invoice = billing.invoice_work_order(order.id, number="INV-701")
-    billing.issue(invoice.id, issued_on=datetime.now(timezone.utc).date().isoformat())
+    billing.issue(invoice.id, issued_on=store.today().isoformat())
 
     rules = run_checks(store).rules
     assert rules.get("invoice over thirty days old with nothing collected") is None

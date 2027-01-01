@@ -203,7 +203,8 @@ class WorkOrderLifecycle:
             order = self._orders.get(work_order_id)
             if order.status != "completed":
                 raise ConflictError(
-                    "only a completed job can be reopened",
+                    "only a completed job can be reopened. "
+                    f"Use workorder entries {order.code} to correct billed hours or parts",
                     id=work_order_id,
                     status=order.status,
                 )

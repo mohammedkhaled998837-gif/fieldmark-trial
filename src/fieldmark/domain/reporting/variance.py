@@ -223,7 +223,7 @@ def variance_by_month(
     """
     start, end = bounds(store, days=days, until=until)
     rows = store.query_all(
-        "SELECT substr(m.recorded_at, 1, 7) AS month, count(*) AS counts,"
+        "SELECT substr(desk_day(m.recorded_at), 1, 7) AS month, count(*) AS counts,"
         " sum(m.quantity) AS units, sum(m.quantity * p.unit_cost_cents) AS cost"
         " FROM stock_moves m JOIN parts p ON p.id = m.part_id"
         " WHERE m.kind = 'adjustment' AND m.recorded_at >= ? AND m.recorded_at < ?"

@@ -187,10 +187,10 @@ def turns_by_month(store: Store, *, window: Window) -> list[MonthTurns]:
     family page, so a receipt is never read as consumption.
     """
     rows = store.query_all(
-        "SELECT m.recorded_at AS recorded_at, abs(m.quantity) AS quantity,"
-        " p.unit_cost_cents AS unit_cost_cents"
+        "SELECT m.recorded_at AS recorded_at, (-m.quantity) AS quantity,"
+        " m.unit_cost_cents AS unit_cost_cents"
         " FROM stock_moves m JOIN parts p ON p.id = m.part_id"
-        " WHERE m.kind = 'issue' AND m.recorded_at >= ? AND m.recorded_at < ?",
+        " WHERE m.kind IN ('issue','return') AND m.recorded_at >= ? AND m.recorded_at < ?",
         instants(store, window.start, window.end),
     )
     gathered: dict[str, list[int]] = {}

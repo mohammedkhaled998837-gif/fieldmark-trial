@@ -20,6 +20,7 @@ from fieldmark.domain.workorder_labour import WorkOrderLabour
 from fieldmark.domain.workorder_lifecycle import WorkOrderLifecycle
 from fieldmark.domain.workorders import WorkOrder, WorkOrderRepository
 from fieldmark.errors import ConflictError, NotFoundError, ValidationError
+from tests.desk_day import advance_to
 
 
 @pytest.fixture
@@ -135,6 +136,7 @@ def test_covered_work_is_shown_without_charging_the_customer(
         assert "covered" in parts.description.lower()
         assert parts.amount_cents == parts.unit_price_cents == 0
         assert invoice.tax_cents == invoice.total_cents == 0
+    advance_to(store, "2026-03-03")
     assert billing.issue(invoice.id, issued_on="2026-03-03").status == "issued"
     status, output, err = run("invoice", "show", "INV-COVER")
     assert status == 0, err
@@ -326,18 +328,20 @@ def test_a_partial_period_is_prorated(billing: BillingService, contract: Contrac
 
 
 def test_issuing_sets_the_due_date_from_the_terms(
-    billing: BillingService, completed_job: WorkOrder
+    billing: BillingService, completed_job: WorkOrder, store: Store
 ) -> None:
     invoice = billing.invoice_work_order(completed_job.id, number="INV-9")
+    advance_to(store, "2026-03-10")
     issued = billing.issue(invoice.id, issued_on="2026-03-10")
     assert issued.status == "issued"
     assert issued.due_on == "2026-04-09"
 
 
 def test_payments_move_the_invoice_to_paid(
-    billing: BillingService, completed_job: WorkOrder
+    billing: BillingService, completed_job: WorkOrder, store: Store
 ) -> None:
     invoice = billing.invoice_work_order(completed_job.id, number="INV-10")
+    advance_to(store, "2026-03-21")
     billing.issue(invoice.id, issued_on="2026-03-10")
     part = billing.record_payment(
         invoice.id, amount_cents=10_000, received_on="2026-03-20", method="bank_transfer"
@@ -424,6 +428,7 @@ def _issued_invoice(store, contract, asset, billing, *, code: str, number: str):
     )
     lifecycle.complete(order.id, resolution_note="Fixed")
     invoice = billing.invoice_work_order(order.id, number=number)
+    advance_to(store, "2026-03-03")
     billing.issue(invoice.id, issued_on="2026-03-03")
     return invoice
 

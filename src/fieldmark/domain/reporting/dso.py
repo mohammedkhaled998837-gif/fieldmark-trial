@@ -67,7 +67,8 @@ def days_to_pay(store: Store, *, days: int = 365, until: date | None = None) -> 
     start = end - timedelta(days=days - 1)
     rows = store.query_all(
         "WITH paid AS (SELECT p.invoice_id AS invoice_id, max(p.received_on) AS last_on"
-        " FROM payments p GROUP BY p.invoice_id)"
+        " FROM payment_events p WHERE p.amount_cents>0 AND NOT EXISTS (SELECT 1 FROM "
+        "payment_events x WHERE x.id=p.id AND x.amount_cents<0) GROUP BY p.invoice_id)"
         " SELECT c.code AS code, c.name AS name, count(*) AS invoices,"
         " cast(round(sum(i.total_cents * (julianday(paid.last_on) - julianday(i.issued_on)))"
         " / sum(i.total_cents)) AS INTEGER) AS average,"

@@ -29,7 +29,7 @@ from fieldmark.domain.sites import SiteRepository
 from fieldmark.domain.sql import fill
 from fieldmark.domain.validation import (
     check_integer,
-    check_iso_date,
+    event_day,
     normalise_code,
     require_text,
 )
@@ -59,12 +59,58 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
         self, work_order_id: str, *, number: str, tax_rate_bp: int = 0
     ) -> Invoice:
         """Bill a completed job: its billable hours, and the parts issued to it."""
+        with self._store.transaction():
+            return self._bill_job(work_order_id, number, tax_rate_bp)
+
+    def _bill_job(self, work_order_id: str, number: str, tax_rate_bp: int) -> Invoice:
         order = self._orders.get(work_order_id)
         if order.status != "completed":
             raise ConflictError(
-                "only a completed job can be billed", id=work_order_id, status=order.status
+                "only a completed job can be billed. "
+                f"Use workorder show {order.code} to check its status and "
+                f"workorder entries {order.code} for corrections",
+                id=work_order_id,
+                status=order.status,
             )
         tax = check_integer(tax_rate_bp, field="tax_rate_bp", minimum=0, maximum=10_000)
+        lines, parts = self.job_lines(order, tax)
+        if not lines:
+            raise ConflictError(
+                f"there is nothing to bill on that job. Use workorder entries {order.code}",
+                id=work_order_id,
+            )
+        invoice = self._draft(number=number, customer_id=order.customer_id, lines=lines)
+        self._store.execute(
+            "UPDATE invoice_lines SET work_order_id=? WHERE invoice_id=?",
+            (work_order_id, invoice.id),
+        )
+        for line, reservation in zip(
+            (line for line in self.lines(invoice.id) if line.kind == "parts"), parts, strict=True
+        ):
+            self._store.execute(
+                "UPDATE invoice_lines SET reservation_id=? WHERE id=?", (reservation, line.id)
+            )
+        cover = self._coverage_for(order)
+        self._store.execute(
+            "UPDATE invoices SET labour_tax_bp=?,labour_covered=?,parts_markup_bp=?,"
+            "parts_covered=? WHERE id=?",
+            (
+                0 if self._customers.get(order.customer_id).tax_exempt else tax,
+                int(cover is not None),
+                self._markup_for(order),
+                int(cover in {"parts_and_labour", "comprehensive"}),
+                invoice.id,
+            ),
+        )
+        WorkOrderLifecycle(self._store).mark_invoiced(work_order_id)
+        return self.get(invoice.id)
+
+    def job_lines(
+        self, order: WorkOrder, tax: int = 0
+    ) -> tuple[list[tuple[str, str, int, int, int, int]], list[str]]:
+        """The same pre-tax selling figures for the desk and the bill."""
+        work_order_id = order.id
+        parts = []
         coverage = self._coverage_for(order)
         parts_covered = coverage in {"parts_and_labour", "comprehensive"}
         markup = 0 if parts_covered else self._markup_for(order)
@@ -89,11 +135,18 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
                 )
             )
         for reservation in self._inventory.reservations_for(work_order_id):
-            if reservation.status != "issued":
+            if reservation.status != "issued" or not reservation.quantity:
                 continue
             part = self._inventory.get(reservation.part_id)
             description = f"{part.sku} {part.name}"
-            unit = part.sell_price_cents + apply_basis_points(part.sell_price_cents, markup)
+            parts.append(reservation.id)
+            price = self._store.count(
+                "SELECT coalesce(sale_cents,(SELECT cents FROM price_history WHERE"
+                " subject=part_id AND kind='sale' AND starts_on<=desk_day(resolved_at)"
+                " ORDER BY starts_on DESC LIMIT 1),?) FROM part_reservations WHERE id=?",
+                (part.sell_price_cents, reservation.id),
+            )
+            unit = price + apply_basis_points(price, markup)
             if parts_covered:
                 description += " (covered)"
                 unit = 0
@@ -108,18 +161,7 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
                     0 if parts_covered else tax,
                 )
             )
-        if not lines:
-            raise ConflictError(
-                "there is nothing to bill on that job", id=work_order_id, status=order.status
-            )
-        invoice = self._draft(number=number, customer_id=order.customer_id, lines=lines)
-        with self._store.write(ENTITY):
-            self._store.execute(
-                "UPDATE invoice_lines SET work_order_id = ? WHERE invoice_id = ?",
-                (work_order_id, invoice.id),
-            )
-        WorkOrderLifecycle(self._store).mark_invoiced(work_order_id)
-        return self.get(invoice.id)
+        return lines, parts
 
     def _coverage_for(self, order: WorkOrder) -> str | None:
         if order.contract_id is None or order.asset_id is None:
@@ -140,14 +182,21 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
         if order.contract_id is None:
             return 0
         contract = self._contracts.get(order.contract_id)
-        if contract.status == "cancelled":
-            return 0
+        from fieldmark.domain.terms import in_force
+
         # The day the call came in is the day where the machine stands, not the
         # UTC day it was written down on: a call at half past ten at night in
         # Cairo is stored as the day before, and the markup it earned read as
         # one from before the contract started.
         reported = local_day(order.reported, self._sites.get(order.site_id).timezone)
-        if contract.start_date <= reported <= contract.end_date:
+        if in_force(
+            self._store,
+            contract.id,
+            reported,
+            contract.status,
+            start=contract.starts_on,
+            end=contract.ends_on,
+        ):
             return contract.parts_markup_bp
         return 0
 
@@ -170,7 +219,7 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
         )
         if already is not None:
             raise ConflictError(
-                "that quote is already on an invoice",
+                f"that quote is already on an invoice. Use invoice show {already.text('number')}",
                 id=quote_id,
                 number=already.text("number"),
             )
@@ -269,10 +318,7 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
         """Send the invoice, giving the customer their agreed time to pay."""
         invoice = self.get(invoice_id)
         customer = self._customers.get(invoice.customer_id)
-        day = (
-            check_iso_date(issued_on, field="issued_on")
-            or local_day(self._store.clock.now(), self._store.zone).isoformat()
-        )
+        day = event_day(issued_on, field="issued_on", today=self._store.today())
         due = date.fromisoformat(day).toordinal() + customer.payment_terms_days
         due_on = date.fromordinal(due).isoformat()
         with self._store.mutate("invoice.issued", ENTITY, invoice_id, {"due_on": due_on}):
@@ -282,8 +328,12 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
             invoice = self.get(invoice_id)
             if invoice.status != "draft":
                 raise ConflictError(
-                    "only a draft can be issued", id=invoice_id, status=invoice.status
+                    f"only a draft can be issued. Use invoice show {invoice.number}",
+                    id=invoice_id,
+                    status=invoice.status,
                 )
+            self._check_reissue(invoice_id, day)
+            self._check_completion(invoice, day)
             if not self.lines(invoice_id):
                 # An invoice with nothing on it asks for nothing and still starts
                 # the clock: it lands in the customer's inbox, ages into the
@@ -297,6 +347,53 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
             )
         return self.get(invoice_id)
 
+    def _check_completion(self, invoice: Invoice, day: str) -> None:
+        row = self._store.query_one(
+            """SELECT w.code,desk_day(w.completed_at) AS finished FROM invoice_lines l
+            JOIN work_orders w ON w.id=l.work_order_id WHERE l.invoice_id=?
+            AND desk_day(w.completed_at)>? ORDER BY finished DESC LIMIT 1""",
+            (invoice.id, day),
+        )
+        if row:
+            finished = row.text("finished")
+            raise ConflictError(
+                f"Job {row.text('code')} was completed on {finished}. "
+                f"Use invoice issue {invoice.number} --on {finished} or a later day"
+            )
+
+    def _check_reissue(self, invoice_id: str, day: str) -> None:
+        """A replacement can only follow the withdrawal of the same work."""
+        row = self._store.query_one(
+            """
+            SELECT max(desk_day(old.voided_at)) AS withdrawn FROM invoices old
+            JOIN invoices new ON new.id=?
+            WHERE old.status='void' AND old.issued_on IS NOT NULL AND
+             (old.quote_id=new.quote_id OR EXISTS(
+              SELECT 1 FROM invoice_lines a JOIN invoice_lines b
+              ON a.work_order_id=b.work_order_id OR
+              (a.contract_id=b.contract_id AND a.covers_from<b.covers_to AND
+                  b.covers_from<a.covers_to)
+              WHERE a.invoice_id=old.id AND b.invoice_id=new.id))""",
+            (invoice_id,),
+        )
+        withdrawn = row.optional_text("withdrawn") if row else None
+        if withdrawn and day < withdrawn:
+            raise ConflictError(
+                f"That work was voided on {withdrawn}. Use invoice issue "
+                f"{self.get(invoice_id).number} --on {withdrawn}"
+            )
+
+    def _cash_blocker(self, invoice: Invoice) -> str:
+        cash = self.net_paid_cents(invoice.id)
+        return (
+            f"money has already moved on this paid invoice. After returning all remaining cash "
+            f"use invoice refund {invoice.number} --for-void "
+            f"--amount {cash // 100}.{cash % 100:02} "
+            "--method METHOD --on YYYY-MM-DD --reason TEXT with the actual method and day. "
+            f"For a mistaken payment use invoice show {invoice.number} then "
+            f"invoice reverse {invoice.number} ENTRY --reason TEXT"
+        )
+
     def void(self, invoice_id: str, reason: str) -> Invoice:
         """Withdraw an invoice that should never have been sent."""
         self.get(invoice_id)
@@ -306,29 +403,19 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
             # first, a payment or a credit landing between the check and the
             # write left money standing on a bill the book says never existed.
             invoice = self.get(invoice_id)
-            if invoice.status == "paid":
-                raise ConflictError("a paid invoice cannot be voided", id=invoice_id)
+            blockers = []
             if invoice.status == "void":
-                raise ConflictError("that invoice is already void", id=invoice_id)
-            if self.credits(invoice_id):
-                # A credit note is counted in the tax filing whichever invoice it
-                # corrects, and a void invoice is counted in neither half. Voiding
-                # over a standing credit would leave tax handed back on a bill
-                # that the book says never existed.
-                raise ConflictError(
-                    "a credit note stands on that invoice: reverse it before voiding",
-                    id=invoice_id,
-                )
-            settled = self.settled_cents(invoice_id)
-            if settled > 0:
-                # Voiding would erase the charge and leave the money it already
-                # took standing nowhere: the statement skips a void invoice, so
-                # the customer's payment would vanish from their balance.
-                raise ConflictError(
-                    "money has already moved on that invoice: credit it first, then void",
-                    id=invoice_id,
-                    settled=settled,
-                )
+                blockers.append(f"already void. Use invoice show {invoice.number}")
+            for note in self.credits(invoice_id):
+                if note.stands:
+                    blockers.append(
+                        f"credit note stands. Use invoice reverse-credit {note.number} "
+                        "--reason TEXT"
+                    )
+            if self.net_paid_cents(invoice_id):
+                blockers.append(self._cash_blocker(invoice))
+            if blockers:
+                raise ConflictError(". ".join(blockers), id=invoice_id)
             self._store.execute(
                 "UPDATE invoices SET status = 'void', notes = ?, voided_at = ?,"
                 " updated_at = ? WHERE id = ?",
@@ -339,6 +426,20 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
                     invoice_id,
                 ),
             )
+            for row in self._store.query_all(
+                "SELECT DISTINCT work_order_id FROM invoice_lines WHERE invoice_id=? AND "
+                "work_order_id IS NOT NULL",
+                (invoice_id,),
+            ):
+                job = row.text("work_order_id")
+                with self._store.mutate(
+                    "work_order.unbilled", "work_order", job, {"invoice": invoice.number}
+                ):
+                    self._store.execute(
+                        "UPDATE work_orders SET status='completed',updated_at=? WHERE id=? "
+                        "AND status='invoiced'",
+                        (format_instant(self._store.clock.now()), job),
+                    )
         return self.get(invoice_id)
 
     def credit(
@@ -364,7 +465,9 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
             reason=reason,
             issued_on=issued_on,
         )
-        status = status_for_balance(invoice.total_cents, self.outstanding_cents(invoice_id))
+        status = status_for_balance(
+            self.adjusted_total(invoice.id), self.outstanding_cents(invoice_id)
+        )
         if invoice.status != status:
             with self._store.mutate(
                 "invoice.settled_by_credit", ENTITY, invoice_id, {"credit": note.number}
@@ -390,7 +493,9 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
             # saying money was settled that no longer was.
             invoice = self.get(note.invoice_id)
             reversed_note = notes.reverse(credit_id, reason=reason)
-            status = status_for_balance(invoice.total_cents, self.outstanding_cents(invoice.id))
+            status = status_for_balance(
+                self.adjusted_total(invoice.id), self.outstanding_cents(invoice.id)
+            )
             if invoice.status != status and invoice.status in {"issued", "part_paid", "paid"}:
                 with self._store.mutate(
                     "invoice.status_from_balance", ENTITY, invoice.id, {"status": status}

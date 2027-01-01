@@ -20,6 +20,9 @@ from fieldmark.money import format_money, parse_cents
 @click.option("--amount", required=True, help="Amount received, for example 250.00.")
 @click.option("--on", "received_on", required=True, help="Date received, YYYY-MM-DD.")
 @click.option("--method", required=True, type=click.Choice(METHODS))
+@click.option(
+    "--separate", is_flag=True, help="Confirm a separate payment despite matching details."
+)
 @click.option("--reference", "payment_reference", default=None, help="Bank or card reference.")
 @click.pass_obj
 def pay(
@@ -29,6 +32,7 @@ def pay(
     received_on: str,
     method: str,
     payment_reference: str | None,
+    separate: bool,
 ) -> int:
     """Record money received against an invoice."""
     store = context.store(write=True)
@@ -39,6 +43,7 @@ def pay(
         received_on=received_on,
         method=method,
         reference=payment_reference,
+        separate=separate,
     )
     emit_record(context, data=asdict(updated), sentence=f"{updated.number} is now {updated.status}")
     return 0
@@ -50,6 +55,12 @@ def pay(
 @click.option("--on", "paid_on", required=True, help="Date the money went back, YYYY-MM-DD.")
 @click.option("--method", required=True, type=click.Choice(METHODS))
 @click.option("--reason", required=True, help="Why the money is going back.")
+@click.option(
+    "--for-void", is_flag=True, help="Record the full remaining cash return before a void."
+)
+@click.option(
+    "--separate", is_flag=True, help="Confirm a separate refund despite matching details."
+)
 @click.option("--reference", "refund_reference", default=None, help="Bank or card reference.")
 @click.pass_obj
 def refund(
@@ -60,6 +71,8 @@ def refund(
     method: str,
     reason: str,
     refund_reference: str | None,
+    separate: bool,
+    for_void: bool,
 ) -> int:
     """Hand money back to a customer who has paid it."""
     store = context.store(write=True)
@@ -72,6 +85,8 @@ def refund(
         method=method,
         reason=reason,
         reference=refund_reference,
+        separate=separate,
+        for_void=for_void,
     )
     refunded = parse_cents(amount, field="amount")
     still_held = billing.refundable_cents(invoice.id)
@@ -132,6 +147,9 @@ def credit(
         f"credited {format_money(note.amount_cents)} on {invoice.number}"
         f" as {note.number}; {format_money(billing.outstanding_cents(invoice.id))} still owed"
     )
+    held = billing.excess(invoice.id)
+    if held:
+        sentence += f". Held for customer {format_money(held)}"
     emit_record(context, data=asdict(note), sentence=sentence)
     return 0
 
@@ -154,4 +172,30 @@ def reverse_credit(context: CliContext, credit_number: str, reason: str) -> int:
         f" with {format_money(billing.outstanding_cents(invoice.id))} still owed"
     )
     emit_record(context, data=asdict(reversed_note), sentence=sentence)
+    return 0
+
+
+@group.command("reverse")
+@click.argument("reference")
+@click.argument("entry")
+@click.option("--on", help="Reversal day YYYY-MM-DD, default today.")
+@click.option("--reason", required=True)
+@click.pass_obj
+def reverse(context: CliContext, reference: str, entry: str, on: str | None, reason: str) -> int:
+    """Reverse a mistaken payment or refund by its entry id."""
+    from fieldmark.domain.cash_entries import reverse_cash
+
+    store = context.store(write=True)
+    invoice = resolve_invoice(store, reference)
+    data = reverse_cash(store, invoice.id, entry, reason, on)
+    emit_record(
+        context,
+        data=asdict(data),
+        sentence=(
+            f"Reversed {data.kind} {entry} on {data.day} for {invoice.number}. "
+            f"Amount {format_money(data.amount_cents)}  "
+            f"Owed {format_money(data.outstanding_cents)}, "
+            f"held {format_money(data.held_cents)}"
+        ),
+    )
     return 0

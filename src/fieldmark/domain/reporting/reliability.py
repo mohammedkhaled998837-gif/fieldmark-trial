@@ -229,7 +229,7 @@ def trouble_by_month(
     end = until or local_day(store.clock.now(), store.zone)
     start = end - timedelta(days=days)
     rows = store.query_all(
-        "SELECT substr(o.reported_at, 1, 7) AS month, count(*) AS visits,"
+        "SELECT substr(desk_day(o.reported_at), 1, 7) AS month, count(*) AS visits,"
         " count(DISTINCT o.asset_id) AS machines,"
         " coalesce(sum((SELECT sum(l.minutes) FROM work_order_labour l"
         " WHERE l.work_order_id = o.id)), 0) AS minutes,"

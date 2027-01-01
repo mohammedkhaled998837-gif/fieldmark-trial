@@ -70,6 +70,62 @@ fieldmark asset list --customer ACME-NORTH --site HQ
 Every command accepts `--json`, which prints one machine-readable envelope and
 keeps the same exit statuses as the text mode.
 
+## Correcting a sent job
+
+After the quick start, record the visit and fit two fans. Replace RESERVATION
+with the ID printed by `stock reserve`, and HOURS with the time entry ID
+shown by `workorder entries`. Set the operator with `FIELDMARK_ACTOR`.
+
+```bash
+fieldmark technician add --code TT --name Crew
+fieldmark stock add-location --code WH --name Warehouse --kind warehouse
+fieldmark stock add-part --sku FAN --name Fan --category motor --cost 20 --price 50
+fieldmark stock receive --part FAN --location WH --quantity 20
+fieldmark workorder open --customer ACME-NORTH --site HQ --code JJ --kind corrective --priority normal --summary Fan
+fieldmark workorder start JJ
+fieldmark workorder hours JJ --technician TT --from 2026-01-12T08:00:00Z --to 2026-01-12T10:00:00Z --rate 85
+fieldmark stock reserve --work-order JJ --part FAN --location WH --quantity 2
+fieldmark stock issue RESERVATION
+fieldmark workorder complete JJ --note done
+fieldmark report unbilled
+fieldmark invoice workorder JJ --number IJJ --tax-rate 19
+fieldmark invoice issue IJJ
+fieldmark workorder entries JJ
+fieldmark workorder correct-hours JJ HOURS --to 2026-01-12T11:00:00Z --reason overtime
+fieldmark workorder correct-part JJ RESERVATION --quantity 1 --reason "one fan returned"
+fieldmark invoice show IJJ
+```
+
+Two hours at 85.00 and two fans at 50.00 give 270.00 before tax. The original
+bill stays at 321.30 including 51.30 tax. The third hour adds 85.00 plus
+16.15 today. Returning one fan then subtracts 50.00 plus 9.50 and puts one
+back on the shelf. The adjusted total is 362.95. If the original was paid,
+41.65 is due. A reduction below the amount paid leaves the excess held for
+the customer. Use `invoice refund` when the money goes back.
+
+For a duplicate unpaid bill use `fieldmark invoice void IJJ --reason duplicate`.
+The job can then be billed under a new number. Use `fieldmark init` to upgrade
+an older database and `fieldmark report statement --customer ACME-NORTH --until 2026-01-31`
+to read the account at January close.
+
+## Taking back a mistaken payment
+
+If the office entered a receipt on IJJ by mistake, find the payment entry ID
+in the RECEIVED table. Replace ENTRY below with that ID.
+
+```bash
+fieldmark invoice show IJJ
+fieldmark invoice reverse IJJ ENTRY --reason "receipt entered against the wrong bill"
+fieldmark invoice outstanding IJJ
+```
+
+The original entry stays visible. A mistaken 100.00 receipt reversed today
+reduces today's receipts by 100.00. Earlier statements keep the receipt.
+Use the same command with a refund entry ID for a mistaken refund.
+When money actually goes back to the customer, record an `invoice refund`.
+A corrected receipt can reuse the reference on or after the reversal day.
+Use `--separate` only for a genuinely different transaction.
+
 ## Commands
 
 | Command | What it does |
@@ -90,7 +146,7 @@ keeps the same exit statuses as the text mode.
 | `stock add-part` / `add-location` / `receive` / `issue` / `transfer` / `reserve` / `adjust` / `count` / `reorder` / `valuation` | Manage parts, shelves and moves. |
 | `purchase add-supplier` / `raise` / `send` / `receive` / `cancel` / `suggest` | Buy parts: suppliers, orders, and what arrives. |
 | `quote raise` / `send` / `accept` / `decline` | Quote work, and turn a yes into a job. |
-| `invoice workorder` / `contract` / `from-quote` / `issue` / `pay` / `credit` / `void` / `outstanding` | Raise invoices and record what is paid. |
+| `invoice workorder` / `contract` / `from-quote` / `issue` / `pay` / `refund` / `reverse` / `credit` / `reverse-credit` / `void` / `outstanding` | Raise invoices and record what is paid. |
 | `rota assign` / `day` / `week` / `find` / `unassigned` | Book visits onto technicians and read their days. |
 | `report` | Eighty-five reports: promises, money (including `report tax`, `report payments` and `report days-to-pay`), stock, people and what falls due. |
 | `export` / `import` | Move customers, sites, assets, parts, contracts, invoices and jobs in and out as CSV. |
@@ -185,7 +241,7 @@ actually issued, never typed in by hand.
 | What you see | What it means | What to do |
 | --- | --- | --- |
 | `FM-3000` with `field actor` | A write was attempted with no operator. | Pass `--actor` or set `FIELDMARK_ACTOR`. |
-| `FM-3000` mentioning `fieldmark init` | The database has no schema yet. | Run `fieldmark init`. |
+| `FM-3000` mentioning `fieldmark init` | The database is new or its schema needs upgrading. | Run `fieldmark init`. |
 | `FM-1200` | A record named on the command line does not exist. | Check the code with the matching `list` command. |
 | `FM-1300` about a closed job or contract | The record is cancelled, expired or already invoiced. | Read its `show` output before changing it. |
 | `FM-1100` | A value breaks a documented rule; the message names the field. | Correct the value; nothing was written. |

@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import click
+
 from fieldmark.clock import Clock, SystemClock
 from fieldmark.config import Settings, require_actor
 from fieldmark.db.store import Store
@@ -34,6 +36,31 @@ class CliContext:
             self._store = Store.open(
                 self.db_path, self.clock, actor=actor, create=create, zone=self.settings.timezone
             )
+            for row in self._store.query_all(
+                "SELECT number FROM invoices WHERE status='void' AND issued_on IS NOT "
+                "NULL AND voided_at IS NULL"
+            ):
+                click.echo(
+                    f"Unknown void day for {row.text('number')}. The audit trail has no date. "
+                    f"Check invoice show {row.text('number')} before reporting.",
+                    err=True,
+                )
+            for row in self._store.query_all(
+                "SELECT number FROM credit_notes WHERE reversal_reason IS NOT NULL "
+                "AND reversed_at IS NULL"
+            ):
+                click.echo(
+                    f"Unknown reversal day for {row.text('number')}. No date in audit trail.",
+                    err=True,
+                )
+            for row in self._store.query_all(
+                "SELECT number FROM purchase_orders WHERE status='cancelled' "
+                "AND cancelled_at IS NULL"
+            ):
+                click.echo(
+                    f"Unknown cancellation day for {row.text('number')}. No date in audit trail.",
+                    err=True,
+                )
         elif write and self._store.actor is None:
             self._store.actor = actor
         return self._store

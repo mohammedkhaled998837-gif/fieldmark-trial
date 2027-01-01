@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import click
 
@@ -51,16 +52,29 @@ def export_invoices(
     store = context.store()
     account = resolve_customer(store, customer) if customer else None
     span = None if days is None else window(store, days=days)
-    chosen = [
-        invoice
-        for invoice in BillingService(store).list_all()
-        if (account is None or invoice.customer_id == account.id)
-        and (
-            span is None
-            or invoice.issued_on is None
-            or span.since <= invoice.issued_on <= span.until
+    chosen: list[object] = []
+    if span is None:
+        chosen.extend(
+            invoice
+            for invoice in BillingService(store).list_all()
+            if account is None or invoice.customer_id == account.id
         )
-    ]
+    else:
+        owner = account.id if account else None
+        rows = store.query_all(
+            """WITH postings AS (
+            SELECT id,issued_on,event,NULL AS due,subtotal_cents,tax_cents,0 AS seq
+            FROM charges WHERE event!='correction'
+            UNION ALL SELECT invoice_id,issued_on,'correction',due_on,amount_cents,tax_cents,id
+            FROM corrections WHERE amount_cents!=0 OR tax_cents!=0)
+            SELECT i.number,i.customer_id,p.issued_on,coalesce(p.due,i.due_on) AS due_on,
+            CASE p.event WHEN 'issue' THEN 'issued' ELSE p.event END AS status,
+            p.subtotal_cents,p.tax_cents,p.subtotal_cents+p.tax_cents AS total_cents
+            FROM postings p JOIN invoices i ON i.id=p.id WHERE p.issued_on BETWEEN ? AND ?
+            AND (? IS NULL OR i.customer_id=?) ORDER BY p.issued_on,i.number,p.seq""",
+            (span.since, span.until, owner, owner),
+        )
+        chosen.extend(SimpleNamespace(**{c: row.text(c) for c in INVOICE_COLUMNS}) for row in rows)
     written = write_rows(destination, INVOICE_COLUMNS, chosen)
     emit_text(context, f"wrote {written} invoices to {destination}")
     return 0

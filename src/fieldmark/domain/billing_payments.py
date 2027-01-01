@@ -17,10 +17,12 @@ from fieldmark.domain.billing_reads import (
     InvoiceReads,
     status_for_balance,
 )
+from fieldmark.domain.cash_entries import cash_floor, check_duplicate
 from fieldmark.domain.validation import (
     check_choice,
     check_integer,
     check_iso_date,
+    event_day,
     optional_text,
     require_text,
 )
@@ -48,22 +50,27 @@ class PaymentsMixin(InvoiceReads):
         received_on: str,
         method: str,
         reference: str | None = None,
+        separate: bool = False,
     ) -> Invoice:
         """Record money received, refusing more than the invoice asks for."""
         invoice = self.get(invoice_id)
-        if invoice.status not in OPEN_STATUSES:
+        if invoice.status not in (*OPEN_STATUSES, "paid"):
             raise ConflictError(
-                "only an open invoice can take a payment", id=invoice_id, status=invoice.status
+                f"only an open invoice can take a payment. Use invoice show {invoice.number}",
+                id=invoice_id,
+                status=invoice.status,
             )
         amount = check_integer(amount_cents, field="amount_cents", minimum=1)
         day = check_iso_date(received_on, field="received_on")
         if day is None:
-            raise ValidationError("a payment needs a date", field="received_on")
+            raise ValidationError("a date is required: YYYY-MM-DD", field="received_on")
+        event_day(day, field="received_on", today=self._store.today())
         if invoice.issued_on is not None and day < invoice.issued_on:
             # A statement for a day skips a bill that had not gone out yet, so
             # money dated before the invoice would be counted nowhere on it.
             raise ValidationError(
-                "money cannot arrive before the invoice went out",
+                f"money cannot arrive before the invoice went out on {invoice.issued_on}. "
+                f"Use invoice show {invoice.number} to verify the issue date",
                 field="received_on",
                 issued_on=invoice.issued_on,
             )
@@ -72,23 +79,35 @@ class PaymentsMixin(InvoiceReads):
             "invoice.payment_received",
             ENTITY,
             invoice_id,
-            {"amount_cents": amount},
+            {"amount_cents": amount, "separate": separate},
         ):
             # The settled figure is read inside the write, beside the insert:
             # read outside, two payments could each pass the same reading and
             # the invoice would end up holding more than it asked for.
+            invoice = self.get(invoice_id)
+            if invoice.status not in (*OPEN_STATUSES, "paid"):
+                raise ConflictError(f"Use invoice show {invoice.number} to check the open amount")
+            check_duplicate(
+                self._store, invoice, "payment", day, amount, chosen_method, reference, separate
+            )
             settled = self.settled_cents(invoice_id)
-            remaining = max(0, invoice.total_cents - settled)
+            total = self.adjusted_total(invoice_id)
+            # A payment that pre-dates a reduction can leave a customer deposit.
+            # Later payments cannot spend the same balance twice.
+            remaining = self._payment_room(invoice_id, day)
+            if invoice.status == "paid" and remaining == 0:
+                raise ConflictError(
+                    f"Only an open invoice can take a payment. Check invoice show {invoice.number}"
+                )
             if amount > remaining:
                 raise ConflictError(
-                    "that payment would take the invoice above what is still owed",
+                    f"that payment would take the invoice above what is still owed on {day}. "
+                    f"Use invoice show {invoice.number} to check payments and dates",
                     id=invoice_id,
                     outstanding=remaining,
                     offered=amount,
                 )
-            status = status_for_balance(
-                invoice.total_cents, max(0, invoice.total_cents - settled - amount)
-            )
+            status = status_for_balance(total, max(0, total - settled - amount))
             self._store.execute(
                 "INSERT INTO payments (id, invoice_id, amount_cents, received_on, method,"
                 " reference, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -108,6 +127,43 @@ class PaymentsMixin(InvoiceReads):
             )
         return self.get(invoice_id)
 
+    def _payment_room(self, invoice_id: str, day: str) -> int:
+        """A later credit can release a real earlier receipt. A later receipt
+        already booked must still fit alongside it, even if since returned.
+        """
+        return self._store.count(
+            """WITH days(day) AS (SELECT ? UNION SELECT received_on FROM payment_events
+              WHERE invoice_id=? AND received_on>?)
+            SELECT max(0,min(
+              (SELECT coalesce(sum(total_cents),0) FROM charges WHERE id=? AND issued_on<=days.day)
+              -(SELECT coalesce(sum(amount_cents),0) FROM credit_events
+                WHERE invoice_id=? AND issued_on<=days.day)
+              -(SELECT coalesce(sum(amount_cents),0) FROM payment_events
+                WHERE invoice_id=? AND received_on<=days.day)
+              +(SELECT coalesce(sum(amount_cents),0) FROM refund_events
+                WHERE invoice_id=? AND paid_on<=days.day))) FROM days""",
+            (day, invoice_id, day, invoice_id, invoice_id, invoice_id, invoice_id),
+        )
+
+    def _check_return(self, invoice: Invoice, day: str, amount: int, for_void: bool) -> None:
+        invoice_id = invoice.id
+        cash = self.net_paid_cents(invoice_id)
+        if for_void and amount != cash:
+            raise ConflictError(
+                f"Before a void return all remaining cash. Use invoice show {invoice.number} "
+                "to check receipts or omit --for-void for a partial refund"
+            )
+        available = cash if for_void else self.refundable_cents(invoice_id)
+        held = min(available, cash_floor(self._store, invoice_id, day))
+        if amount > held:
+            raise ConflictError(
+                "that refund is more than the invoice still holds. "
+                f"Use invoice show {invoice.number} to check what can be returned",
+                id=invoice_id,
+                refundable=held,
+                offered=amount,
+            )
+
     def record_refund(
         self,
         invoice_id: str,
@@ -117,25 +173,32 @@ class PaymentsMixin(InvoiceReads):
         method: str,
         reason: str,
         reference: str | None = None,
+        separate: bool = False,
+        for_void: bool = False,
     ) -> Invoice:
         """Hand money back to the customer, refusing more than is still held."""
         invoice = self.get(invoice_id)
         if invoice.status == "void":
-            raise ConflictError("a void invoice holds no money", id=invoice_id)
+            raise ConflictError(
+                f"a void invoice holds no money. Use invoice show {invoice.number}", id=invoice_id
+            )
         amount = check_integer(amount_cents, field="amount_cents", minimum=1)
         day = check_iso_date(paid_on, field="paid_on")
         if day is None:
-            raise ValidationError("a refund needs a date", field="paid_on")
+            raise ValidationError("a date is required: YYYY-MM-DD", field="paid_on")
+        event_day(day, field="paid_on", today=self._store.today())
         if invoice.issued_on is not None and day < invoice.issued_on:
             # A statement for a day skips a bill that had not gone out yet, so a
             # refund dated before it would leave an account with nothing on it.
             raise ValidationError(
-                "a refund cannot be dated before the invoice went out",
+                f"a refund cannot be dated before the invoice went out on {invoice.issued_on}. "
+                f"Use invoice show {invoice.number}",
                 field="paid_on",
                 issued_on=invoice.issued_on,
             )
         first = self._store.query_one(
-            "SELECT min(received_on) AS first FROM payments WHERE invoice_id = ?", (invoice_id,)
+            "SELECT min(received_on) AS first FROM payment_events WHERE invoice_id = ?",
+            (invoice_id,),
         )
         arrived = first.optional_text("first") if first is not None else None
         if arrived is not None and day < arrived:
@@ -143,25 +206,30 @@ class PaymentsMixin(InvoiceReads):
             # would show it leaving before it landed, and a statement for a day
             # between the two would hold a refund it never received.
             raise ValidationError(
-                "a refund cannot be dated before the money arrived",
+                f"a refund cannot be dated before the money arrived on {arrived}. "
+                f"Use invoice show {invoice.number}",
                 field="paid_on",
                 received_on=arrived,
             )
         chosen_method = check_choice(method, field="method", allowed=METHODS)
         clean_reason = require_text(reason, field="reason", maximum=200)
         with self._store.mutate(
-            "invoice.refunded", ENTITY, invoice_id, {"amount_cents": amount, "reason": clean_reason}
+            "invoice.refunded",
+            ENTITY,
+            invoice_id,
+            {
+                "amount_cents": amount,
+                "reason": clean_reason,
+                "for_void": for_void,
+                "separate": separate,
+            },
         ):
             # Read beside the insert, so two refunds written from one reading
             # cannot hand back more than the invoice holds between them.
-            held = self.refundable_cents(invoice_id)
-            if amount > held:
-                raise ConflictError(
-                    "that refund is more than the invoice still holds",
-                    id=invoice_id,
-                    refundable=held,
-                    offered=amount,
-                )
+            check_duplicate(
+                self._store, invoice, "refund", day, amount, chosen_method, reference, separate
+            )
+            self._check_return(invoice, day, amount, for_void)
             self._store.execute(
                 "INSERT INTO refunds (id, invoice_id, amount_cents, paid_on, method, reference,"
                 " reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -176,7 +244,9 @@ class PaymentsMixin(InvoiceReads):
                     format_instant(self._store.clock.now()),
                 ),
             )
-        status = status_for_balance(invoice.total_cents, self.outstanding_cents(invoice_id))
+        status = status_for_balance(
+            self.adjusted_total(invoice_id), self.outstanding_cents(invoice_id)
+        )
         if invoice.status != status and invoice.status in {"issued", "part_paid", "paid"}:
             with self._store.mutate(
                 "invoice.status_from_balance", ENTITY, invoice_id, {"status": status}

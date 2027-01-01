@@ -20,7 +20,7 @@ from fieldmark.db.rows import Row
 from fieldmark.db.store import Store
 from fieldmark.domain.validation import (
     check_integer,
-    check_iso_date,
+    event_day,
     normalise_code,
     require_text,
 )
@@ -115,7 +115,10 @@ class CreditNotes:
             # the reason the first was reversed for.
             note = self.get(credit_id)
             if note.reversed_at is not None:
-                raise ConflictError("that credit note is already reversed", id=credit_id)
+                raise ConflictError(
+                    "that credit note is already reversed. Use report credits --include-reversed",
+                    id=credit_id,
+                )
             self._store.execute(
                 "UPDATE credit_notes SET reversed_at = ?, reversal_reason = ? WHERE id = ?",
                 (format_instant(self._store.clock.now()), clean, credit_id),
@@ -147,21 +150,41 @@ class CreditNotes:
         from fieldmark.domain.billing_reads import InvoiceReads, credit_tax
 
         with self._store.transaction():
-            invoice = self._creditable(invoice_id, issued_on)
+            invoice = self._creditable(invoice_id, issued_on, amount)
             reads = InvoiceReads(self._store)
-            outstanding = reads.outstanding_cents(invoice_id)
+            day = event_day(issued_on, field="issued_on", today=self._store.today())
+            outstanding = credit_room(self._store, invoice_id, day)
             # The tax the note takes back follows the bill's own mix, worked out
             # here from the bill: a caller that passed its own figure could hand
             # back more tax than the invoice ever charged.
             tax = credit_tax(
-                invoice.total_cents,
-                invoice.tax_cents,
+                reads.adjusted_total(invoice_id),
+                invoice.tax_cents
+                + self._store.count(
+                    "SELECT sum(tax_cents) FROM corrections WHERE invoice_id=?", (invoice_id,)
+                ),
                 amount_cents=amount,
                 credited_before_cents=reads.credited_cents(invoice_id),
             )
+            if amount + reads.credited_cents(invoice_id) == reads.adjusted_total(invoice_id):
+                # A change in the taxable mix or reversal of a rounded slice
+                # must not strand a penny on a fully credited document.
+                tax = (
+                    invoice.tax_cents
+                    + self._store.count(
+                        "SELECT sum(tax_cents) FROM corrections WHERE invoice_id=?", (invoice_id,)
+                    )
+                    - self._store.count(
+                        "SELECT sum(tax_cents) FROM credit_notes WHERE invoice_id=? AND "
+                        "reversed_at IS NULL",
+                        (invoice_id,),
+                    )
+                )
             if amount > outstanding:
                 raise ConflictError(
-                    "a credit cannot be more than is still owed",
+                    f"a credit cannot be more than is still owed before payments on {day}. "
+                    f"Check invoice show {invoice.number} and retry invoice credit "
+                    f"{invoice.number} with the remaining creditable amount",
                     id=invoice_id,
                     outstanding=outstanding,
                     requested=amount,
@@ -177,13 +200,12 @@ class CreditNotes:
                 amount=amount,
                 tax=tax,
                 reason=clean_reason,
-                issued_on=check_iso_date(issued_on, field="issued_on")
-                or local_day(parse_instant(now), self._store.zone).isoformat(),
+                issued_on=day,
                 now=now,
             )
         return self.get(credit_id)
 
-    def _creditable(self, invoice_id: str, issued_on: str | None) -> Invoice:
+    def _creditable(self, invoice_id: str, issued_on: str | None, amount: int) -> Invoice:
         """The invoice, once it is one money may still come off.
 
         A bill that never went out - a draft - is not money owed yet, and a void
@@ -196,16 +218,28 @@ class CreditNotes:
         invoice = InvoiceReads(self._store).get(invoice_id)
         if invoice.status not in CREDITABLE_STATUSES:
             raise ConflictError(
-                "only an invoice that went out can be credited",
+                f"only an invoice that went out can be credited. Use invoice show {invoice.number}",
                 id=invoice_id,
                 status=invoice.status,
             )
-        day = check_iso_date(issued_on, field="issued_on")
+        day = event_day(issued_on, field="issued_on", today=self._store.today())
         if day is not None and invoice.issued_on is not None and day < invoice.issued_on:
             raise ValidationError(
-                "a credit cannot be dated before the invoice went out",
+                f"a credit cannot be dated before the invoice went out on {invoice.issued_on}. "
+                f"Use invoice show {invoice.number}",
                 field="issued_on",
                 issued_on=invoice.issued_on,
+            )
+        latest = self._store.query_one(
+            "SELECT max(desk_day(reversed_at)) AS day FROM credit_notes WHERE invoice_id=? "
+            "AND amount_cents=?",
+            (invoice_id, amount),
+        )
+        last = latest.optional_text("day") if latest else None
+        if last and day < last:
+            raise ConflictError(
+                f"A matching credit was reversed on {last}. Use invoice credit "
+                f"{invoice.number} --issued {last} with the new reason and number"
             )
         return invoice
 
@@ -270,3 +304,16 @@ class CreditNotes:
             (invoice_id,),
         )
         return [CreditNote.from_row(row) for row in rows]
+
+
+def credit_room(store: Store, invoice_id: str, day: str) -> int:
+    """A backdated credit must fit the claim on every subsequent posting day."""
+    return store.count(
+        """WITH movements(day, amount) AS (
+        SELECT issued_on,total_cents FROM charges WHERE id=?
+        UNION ALL SELECT issued_on,-amount_cents FROM credit_events WHERE invoice_id=?
+        UNION ALL SELECT ?,0), balances AS (
+        SELECT day,sum(sum(amount)) OVER (ORDER BY day) AS room FROM movements GROUP BY day)
+        SELECT min(room) FROM balances WHERE day>=?""",
+        (invoice_id, invoice_id, day, day),
+    )

@@ -14,6 +14,7 @@ from typing import TypeVar
 import click
 
 from fieldmark.clock import parse_instant
+from fieldmark.domain.validation import check_iso_date
 from fieldmark.errors import ValidationError
 
 Command = TypeVar("Command", bound=Callable[..., object])
@@ -39,14 +40,16 @@ def parse_day(text: str, *, field: str = "day") -> date:
     here, so a bad one is an answer like any other bad input.
     """
     try:
+        check_iso_date(text, field=field)
         return date.fromisoformat(text)
-    except ValueError as error:
+    except (ValueError, ValidationError) as error:
         raise ValidationError("a day is written as YYYY-MM-DD", field=field, value=text) from error
 
 
 def parse_moment(text: str, *, field: str = "at") -> datetime:
     """An instant typed on the command line, or a refusal that names the field."""
     try:
+        parse_day(text[:10], field=field)
         return parse_instant(text)
     except ValueError as error:
         raise ValidationError(

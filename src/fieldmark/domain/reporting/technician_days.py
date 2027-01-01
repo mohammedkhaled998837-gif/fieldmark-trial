@@ -132,7 +132,7 @@ def technician_days(store: Store, *, window: Window) -> DaysReport:
     """
     statement = (
         "SELECT t.code AS code, t.name AS name,"
-        " count(DISTINCT substr(l.started_at, 1, 10)) AS days,"
+        " count(DISTINCT desk_day(l.started_at)) AS days,"
         " count(*) AS visits, count(DISTINCT l.work_order_id) AS jobs,"
         " coalesce(sum(l.minutes), 0) AS minutes"
         " FROM work_order_labour l JOIN technicians t ON t.id = l.technician_id"
@@ -184,8 +184,8 @@ def days_by_month(store: Store, *, window: Window) -> list[MonthDays]:
     counted once, because it is one day of the month.
     """
     statement = (
-        "SELECT substr(l.started_at, 1, 7) AS month,"
-        " count(DISTINCT substr(l.started_at, 1, 10)) AS days,"
+        "SELECT substr(desk_day(l.started_at), 1, 7) AS month,"
+        " count(DISTINCT desk_day(l.started_at)) AS days,"
         " count(*) AS visits, count(DISTINCT l.work_order_id) AS jobs,"
         " coalesce(sum(l.minutes), 0) AS minutes"
         " FROM work_order_labour l WHERE 1 = 1"

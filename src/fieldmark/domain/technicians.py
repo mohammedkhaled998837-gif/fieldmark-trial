@@ -8,7 +8,7 @@ always "who can attend this tomorrow", not "who attended one once".
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 
 from fieldmark.clock import format_instant, local_day, parse_instant
@@ -17,6 +17,7 @@ from fieldmark.db.store import Store
 from fieldmark.domain.technicians_certificates import (
     TechnicianCertificates,
 )
+from fieldmark.domain.terms import price_on
 from fieldmark.domain.validation import (
     check_choice,
     check_integer,
@@ -157,12 +158,21 @@ class TechnicianRepository(TechnicianCertificates):
         )
         return [Skill(skill=row.text("skill"), level=row.integer("level")) for row in rows]
 
-    def set_cost_rate(self, technician_id: str, *, cost_rate_cents: int) -> Technician:
+    def set_cost_rate(
+        self, technician_id: str, *, cost_rate_cents: int, from_day: str | None = None
+    ) -> Technician:
         """Record what an hour of this technician's time costs the business."""
         self.get(technician_id)
+        from fieldmark.domain.terms import schedule
+        from fieldmark.domain.validation import check_iso_date
+
+        start = check_iso_date(from_day, field="from") or self._store.today().isoformat()
         rate = check_integer(cost_rate_cents, field="cost_rate_cents", minimum=0)
         with self._store.mutate(
-            "technician.cost_rate_changed", ENTITY, technician_id, {"cost_rate_cents": rate}
+            "technician.cost_rate_changed",
+            ENTITY,
+            technician_id,
+            {"cost_rate_cents": rate, "from": start},
         ):
             # The state the rule turns on is read inside the write: read first, a
             # technician taken off the rota in between had their hour set to
@@ -178,9 +188,21 @@ class TechnicianRepository(TechnicianCertificates):
                     field="cost_rate_cents",
                     technician_id=technician_id,
                 )
-            self._store.execute(
-                "UPDATE technicians SET cost_rate_cents = ?, updated_at = ? WHERE id = ?",
-                (rate, format_instant(self._store.clock.now()), technician_id),
+            # An initial undated rate is the base for entries subsequently
+            # booked on earlier days. A dated change never rewrites that base.
+            if from_day is None and not self._store.count(
+                "SELECT count(*) FROM work_order_labour WHERE technician_id=?", (technician_id,)
+            ):
+                self._store.execute(
+                    "UPDATE technicians SET cost_rate_cents=? WHERE id=?", (rate, technician_id)
+                )
+            schedule(
+                self._store,
+                technician_id,
+                "cost",
+                start,
+                self.get(technician_id).cost_rate_cents,
+                rate,
             )
         return self.get(technician_id)
 
@@ -314,22 +336,31 @@ class TechnicianRepository(TechnicianCertificates):
             )
         return self.get(technician_id)
 
+    def _current(self, row: Row) -> Technician:
+        item = Technician.from_row(row)
+        return replace(
+            item,
+            cost_rate_cents=price_on(
+                self._store, item.id, "cost", self._store.today(), item.cost_rate_cents
+            ),
+        )
+
     def get(self, technician_id: str) -> Technician:
         row = self._store.query_one("SELECT * FROM technicians WHERE id = ?", (technician_id,))
         if row is None:
             raise NotFoundError(
                 f"no technician with id {technician_id}", entity=ENTITY, id=technician_id
             )
-        return Technician.from_row(row)
+        return self._current(row)
 
     def find_by_code(self, code: str) -> Technician | None:
         row = self._store.query_one(
             "SELECT * FROM technicians WHERE code = ?", (normalise_code(code),)
         )
-        return None if row is None else Technician.from_row(row)
+        return None if row is None else self._current(row)
 
     def list_active(self) -> list[Technician]:
         rows = self._store.query_all(
             "SELECT * FROM technicians WHERE status = 'active' ORDER BY code"
         )
-        return [Technician.from_row(row) for row in rows]
+        return [self._current(row) for row in rows]

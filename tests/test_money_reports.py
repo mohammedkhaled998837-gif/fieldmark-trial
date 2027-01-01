@@ -11,6 +11,7 @@ from datetime import date
 
 import pytest
 
+from tests.desk_day import advance_to
 from tests.support import UTC_DAY, _credit, _invoice, _issued, _pay
 
 
@@ -53,7 +54,10 @@ def test_a_window_leaves_out_an_invoice_billed_before_it(store, account, site, c
     from fieldmark.domain.technicians import TechnicianRepository
 
     technician = TechnicianRepository(store).create(code="T-95", name="Nada Shawky")
-    billing, invoice = _invoice(store, account, site, contract, technician, code="WO-916")
+    from tests.support import work_day
+
+    with work_day(store, "2026-01-05"):
+        billing, invoice = _invoice(store, account, site, contract, technician, code="WO-916")
     billing.issue(invoice.id, issued_on="2026-01-05")
 
     today = store.clock.now().date()
@@ -214,6 +218,7 @@ def test_the_account_report_reads_the_balance_as_it_stood_that_day(
     billing, invoice = _invoice(store, account, site, contract, technician, code="WO-923")
     billing.issue(invoice.id, issued_on="2026-03-02")
     total = billing.get(invoice.id).total_cents
+    advance_to(store, "2026-05-20")
     _pay(billing, invoice, amount=total, method="cash", day="2026-05-20")
 
     as_of_march = {
@@ -237,6 +242,7 @@ def test_aged_debt_can_be_read_as_it_stood_that_day(store, account, site, contra
     billing, invoice = _invoice(store, account, site, contract, technician, code="WO-924")
     billing.issue(invoice.id, issued_on="2026-03-02")
     total = billing.get(invoice.id).total_cents
+    advance_to(store, "2026-05-20")
     _pay(billing, invoice, amount=total, method="cash", day="2026-05-20")
 
     march = aged_debt(store, as_of=date(2026, 3, 31))
@@ -254,6 +260,7 @@ def test_overdue_reads_the_book_as_it_stood_that_day(store, account, site, contr
     billing, invoice = _invoice(store, account, site, contract, technician, code="WO-925")
     billing.issue(invoice.id, issued_on="2026-03-02")
     total = billing.get(invoice.id).total_cents
+    advance_to(store, "2026-05-20")
     _pay(billing, invoice, amount=total, method="cash", day="2026-05-20")
 
     due = date.fromisoformat(billing.get(invoice.id).due_on or "2026-04-01")
@@ -303,6 +310,7 @@ def test_a_statement_stops_at_the_day_it_was_sent(store, account, site, contract
     billing, invoice = _invoice(store, account, site, contract, technician, code="WO-927")
     billing.issue(invoice.id, issued_on="2026-03-02")
     total = billing.get(invoice.id).total_cents
+    advance_to(store, "2026-05-20")
     _pay(billing, invoice, amount=1_000, method="cash", day="2026-05-20")
 
     march = statement(store, account.id, as_of="2026-03-31")

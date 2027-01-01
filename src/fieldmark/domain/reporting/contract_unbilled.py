@@ -13,12 +13,13 @@ part of the period that has been served, prorated the way the bill prorates it.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 
 from fieldmark.clock import local_day
 from fieldmark.db.store import Store
-from fieldmark.domain.contract_terms import days_between, periods_between, prorate_slice
+from fieldmark.domain.contract_terms import days_between, periods_between, prorate_slice, uncovered
 from fieldmark.domain.contracts import ContractRepository
+from fieldmark.domain.terms import price_on
 
 
 @dataclass(frozen=True)
@@ -58,17 +59,17 @@ def contract_unbilled(store: Store, *, as_of: date | None = None) -> UnbilledFee
     rows = store.query_all(
         "SELECT c.id AS id, c.code AS code, cu.code AS customer_code"
         " FROM service_contracts c JOIN customers cu ON cu.id = c.customer_id"
-        " WHERE c.status IN ('active', 'suspended')"
+        " WHERE c.status IN ('active', 'suspended','expired')"
         " AND c.starts_on <= ? ORDER BY c.code",
         (today.isoformat(),),
     )
     found = []
     for row in rows:
         contract = contracts.get(row.text("id"))
-        last = min(today, contract.end_date)
+        last = min(today, contract.end_date + timedelta(days=1))
         if last < contract.start_date:
             continue
-        billed = {start for start, _end in contracts.billed_periods(contract.id)}
+        billed = contracts.issued_periods(contract.id, today)
         served = 0
         unbilled = 0
         value = 0
@@ -76,19 +77,23 @@ def contract_unbilled(store: Store, *, as_of: date | None = None) -> UnbilledFee
         for start, end in periods_between(
             contract.start_date, contract.billing_cadence, contract.start_date, last
         ):
-            if start > last:
+            if start >= last:
                 continue
             served += 1
-            if start in billed:
+            gaps = uncovered(start, min(end, last), billed)
+            if not gaps:
                 continue
-            used = days_between(start, min(end, last) if end > last else end)
-            if used <= 0:
-                continue
-            total = days_between(start, end)
             unbilled += 1
-            value += prorate_slice(contract.price_cents, before=0, taken=used, total=total)
             if not first:
-                first = start.isoformat()
+                first = gaps[0][0].isoformat()
+            price = price_on(store, contract.id, "fee", start, contract.price_cents)
+            for left, right in gaps:
+                value += prorate_slice(
+                    price,
+                    before=(left - start).days,
+                    taken=(right - left).days,
+                    total=days_between(start, end),
+                )
         if unbilled == 0:
             continue
         found.append(

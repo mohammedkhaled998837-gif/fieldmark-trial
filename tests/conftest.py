@@ -13,6 +13,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from tests.desk_day import desk_day
+
+__all__ = ["desk_day"]
+
 if TYPE_CHECKING:
     from fieldmark.clock import FrozenClock
     from fieldmark.db.store import Store

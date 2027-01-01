@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from fieldmark.db.store import Store
-from fieldmark.domain.billing_reads import not_void_sql
+from fieldmark.domain.billing_reads import cash_sql
 from fieldmark.domain.reporting.window import Window, narrow
 from fieldmark.domain.sql import fill
 
@@ -114,20 +114,15 @@ def refunds(
     customer_id: str | None = None,
     method: str | None = None,
 ) -> RefundList:
-    """Money handed back on invoices that are still live.
-
-    A refund against a void invoice is impossible to write, and one against an
-    invoice voided afterwards is left out: the bill it was against never stood,
-    so the money it took and gave back was never the book's to keep.
-    """
+    """Money returned on its own day. A later withdrawal leaves the cash trail intact."""
     statement = (
         "SELECT r.paid_on AS paid_on, cu.code AS code, cu.name AS customer,"
         " i.number AS invoice, r.amount_cents AS amount, r.method AS method, r.reason AS reason"
-        " FROM refunds r JOIN invoices i ON i.id = r.invoice_id"
+        " FROM refund_events r JOIN invoices i ON i.id = r.invoice_id"
         " JOIN customers cu ON cu.id = i.customer_id"
         " WHERE {not_void}"
     )
-    statement = fill(statement, not_void=not_void_sql())
+    statement = fill(statement, not_void=cash_sql())
     conditions: list[str] = []
     parameters: list[str] = []
     if customer_id is not None:

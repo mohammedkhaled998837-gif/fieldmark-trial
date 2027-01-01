@@ -5,13 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from fieldmark.clock import format_instant, local_day
+from fieldmark.clock import local_day
+from fieldmark.db.rows import Row
 from fieldmark.db.store import Store
 from fieldmark.domain.billing_reads import (
     LIVE_CREDIT_SQL,
     LIVE_INVOICE_AS_OF_SQL,
     LIVE_INVOICE_SQL,
-    SETTLED_AS_OF_SQL,
     balance_sql,
 )
 from fieldmark.domain.reporting.profit import contract_scope, measure_costs
@@ -65,7 +65,14 @@ class Utilisation:
         return 0.0 if self.booked_minutes == 0 else self.billable_minutes / self.booked_minutes
 
 
-def utilisation(store: Store, technician_id: str, *, days: int) -> Utilisation:
+def utilisation(
+    store: Store,
+    technician_id: str,
+    *,
+    days: int,
+    customer_id: str | None = None,
+    until: date | None = None,
+) -> Utilisation:
     """Time booked against a technician's capacity over the last ``days`` days.
 
     Capacity is the technician's own daily figure times the days asked for, so a
@@ -76,7 +83,8 @@ def utilisation(store: Store, technician_id: str, *, days: int) -> Utilisation:
     from fieldmark.domain.technicians import TechnicianRepository
 
     technician = TechnicianRepository(store).get(technician_id)
-    since = store.clock.now() - timedelta(days=days)
+    end = until or store.today()
+    since = end - timedelta(days=days - 1)
     rows = store.query_all(
         fill(
             "SELECT coalesce(sum(l.minutes), 0) AS booked,"
@@ -85,10 +93,10 @@ def utilisation(store: Store, technician_id: str, *, days: int) -> Utilisation:
             " FROM work_order_labour l"
             " JOIN work_orders w ON w.id = l.work_order_id"
             " WHERE l.technician_id = ?"
-            " AND l.started_at >= ?",
+            " AND l.started_at >= ? AND l.started_at < ? AND (? IS NULL OR w.customer_id=?)",
             billable=BILLABLE_MINUTES_SQL,
         ),
-        (technician_id, format_instant(since)),
+        (technician_id, *instants(store, since, end), customer_id, customer_id),
     )
     row = rows[0]
     return Utilisation(
@@ -165,6 +173,63 @@ class Overdue:
     outstanding_cents: int
 
 
+def debt_items(store: Store, today: date, customer_id: str | None = None) -> list[Overdue]:
+    """Keep the bill's due day on the original debt and age additions separately.
+
+    The balance is measured once. Settled money pays the oldest debt first,
+    leaving the newest portions outstanding.
+    """
+    day = today.isoformat()
+    close = instants(store, today, today)[1]
+    rows = store.query_all(
+        balance_sql(
+            _live(
+                "SELECT i.id,i.customer_id,i.number,i.due_on,i.total_cents,{balance} AS owed"
+                " FROM invoices i WHERE {live_as_of} AND i.issued_on<=? AND i.due_on IS NOT NULL"
+                " AND (? IS NULL OR i.customer_id=?)"
+            ),
+            as_of=day,
+        ),
+        (day, day, day, close, day, close, day, customer_id, customer_id),
+    )
+    found = []
+    for row in rows:
+        owed = row.integer("owed")
+        if owed <= 0:
+            continue
+        additions = store.query_all(
+            """SELECT due_on,sum(amount_cents+tax_cents) AS gross
+            FROM corrections WHERE invoice_id=? AND issued_on<=? GROUP BY due_on ORDER BY due_on
+                DESC""",
+            (row.text("id"), day),
+        )
+        reduced = 0
+        for part in additions:
+            gross = part.integer("gross") + reduced
+            reduced = min(0, gross)
+            if gross > 0 and owed:
+                taken = min(owed, gross)
+                found.append(_debt(row, today, part.text("due_on"), gross, taken))
+                owed -= taken
+        if owed:
+            found.append(
+                _debt(row, today, row.text("due_on"), row.integer("total_cents") + reduced, owed)
+            )
+    return found
+
+
+def _debt(row: Row, today: date, due: str, total: int, owed: int) -> Overdue:
+    return Overdue(
+        number=row.text("number"),
+        customer_id=row.text("customer_id"),
+        due_on=due,
+        days_late=(today - date.fromisoformat(due)).days,
+        total_cents=total,
+        paid_cents=total - owed,
+        outstanding_cents=owed,
+    )
+
+
 def overdue_invoices(store: Store, customer_id: str, *, as_of: date | None = None) -> list[Overdue]:
     """Invoices past their due date with money still owed, oldest first.
 
@@ -173,52 +238,7 @@ def overdue_invoices(store: Store, customer_id: str, *, as_of: date | None = Non
     that was already late then.
     """
     today = as_of or local_day(store.clock.now(), store.zone)
-    day = today.isoformat()
-    closes = instants(store, today, today)[1]
-    rows = store.query_all(
-        balance_sql(
-            _live(
-                fill(
-                    "SELECT i.id, i.number, i.due_on, i.total_cents, i.issued_on,"
-                    " {balance} AS outstanding,"
-                    " {settled_as_of} AS settled"
-                    " FROM invoices i"
-                    " WHERE i.customer_id = ? AND {live_as_of}"
-                    " AND i.due_on IS NOT NULL AND i.due_on < ? AND i.issued_on <= ?",
-                    settled_as_of=SETTLED_AS_OF_SQL,
-                    live_as_of=LIVE_INVOICE_AS_OF_SQL,
-                ),
-            ),
-            as_of=day,
-        ),
-        (
-            day,
-            day,
-            closes,
-            day,
-            day,
-            day,
-            closes,
-            day,
-            customer_id,
-            closes,
-            day,
-            day,
-        ),
-    )
-    found = [
-        Overdue(
-            number=row.text("number"),
-            customer_id=customer_id,
-            due_on=row.text("due_on"),
-            days_late=(today - date.fromisoformat(row.text("due_on"))).days,
-            total_cents=row.integer("total_cents"),
-            paid_cents=row.integer("settled"),
-            outstanding_cents=row.integer("outstanding"),
-        )
-        for row in rows
-        if row.integer("outstanding") > 0
-    ]
+    found = [item for item in debt_items(store, today, customer_id) if item.days_late > 0]
     return sorted(found, key=lambda item: item.due_on)
 
 
@@ -235,12 +255,12 @@ class Consumed:
 def parts_consumed(store: Store, contract_id: str) -> list[Consumed]:
     """What a contract's jobs have taken off the shelves, most costly first."""
     rows = store.query_all(
-        "SELECT p.sku, p.name, sum(abs(m.quantity)) AS quantity,"
-        " sum(abs(m.quantity) * p.unit_cost_cents) AS cost"
+        "SELECT p.sku, p.name, sum((-m.quantity)) AS quantity,"
+        " sum((-m.quantity) * m.unit_cost_cents) AS cost"
         " FROM stock_moves m"
         " JOIN parts p ON p.id = m.part_id"
         " JOIN work_orders w ON w.id = m.work_order_id"
-        " WHERE w.contract_id = ? AND m.kind = 'issue'"
+        " WHERE w.contract_id = ? AND m.kind IN ('issue','return')"
         " GROUP BY p.id ORDER BY cost DESC, p.sku",
         (contract_id,),
     )
@@ -290,21 +310,21 @@ def job_cost(store: Store, work_order_id: str) -> JobCost:
     order = WorkOrderRepository(store).get(work_order_id)
     billed = store.query_one(
         _live(
-            "SELECT coalesce(sum(l.amount_cents), 0) AS billed FROM invoice_lines l"
+            "SELECT coalesce(sum(l.amount_cents), 0) AS billed FROM charge_lines l"
             " JOIN invoices i ON i.id = l.invoice_id"
             " WHERE l.work_order_id = ? AND {live}"
         ),
         (work_order_id,),
     )
     parts = store.query_one(
-        "SELECT coalesce(sum(abs(m.quantity) * p.unit_cost_cents), 0) AS cost"
+        "SELECT coalesce(sum((-m.quantity) * m.unit_cost_cents), 0) AS cost"
         " FROM stock_moves m JOIN parts p ON p.id = m.part_id"
-        " WHERE m.work_order_id = ? AND m.kind = 'issue'",
+        " WHERE m.work_order_id = ? AND m.kind IN ('issue','return')",
         (work_order_id,),
     )
     charged = store.query_one(
         _live(
-            "SELECT coalesce(sum(l.amount_cents), 0) AS charged FROM invoice_lines l"
+            "SELECT coalesce(sum(l.amount_cents), 0) AS charged FROM charge_lines l"
             " JOIN invoices i ON i.id = l.invoice_id"
             " WHERE l.work_order_id = ? AND l.kind = 'parts'"
             " AND {live}"
@@ -321,7 +341,7 @@ def job_cost(store: Store, work_order_id: str) -> JobCost:
     )
     credited = store.query_one(
         _live(
-            "SELECT coalesce(sum(c.amount_cents), 0) AS credited FROM credit_notes c"
+            "SELECT coalesce(sum(c.amount_cents-c.tax_cents), 0) AS credited FROM credit_notes c"
             " WHERE c.invoice_id IN ("
             " SELECT i.id FROM invoices i JOIN invoice_lines l ON l.invoice_id = i.id"
             " WHERE l.work_order_id = ? AND {live}) AND {live_credit}"
@@ -358,28 +378,10 @@ def aged_debt(
     issued, by then count against an invoice.
     """
     today = as_of or local_day(store.clock.now(), store.zone)
-    day = today.isoformat()
-    statement = balance_sql(
-        _live(
-            "SELECT i.id, i.due_on, {balance} AS outstanding FROM invoices i"
-            " WHERE {live_as_of} AND i.due_on IS NOT NULL"
-            " AND i.issued_on <= ?"
-        ),
-        as_of=day,
-    )
-    closes = instants(store, today, today)[1]
-    params: tuple[str, ...] = (day, day, closes, day, closes, day)
-    if customer_id is not None:
-        statement += " AND i.customer_id = ?"
-        params = (*params, customer_id)
     totals = {_bucket_label(bucket): 0 for bucket in BUCKETS}
-    for row in store.query_all(statement, params):
-        days_late = (today - date.fromisoformat(row.text("due_on"))).days
-        outstanding = row.integer("outstanding")
-        if outstanding <= 0:
-            continue
-        label = _bucket_label(_bucket_for(days_late))
-        totals[label] += outstanding
+    for item in debt_items(store, today, customer_id):
+        label = _bucket_label(_bucket_for(item.days_late))
+        totals[label] += item.outstanding_cents
     return totals
 
 

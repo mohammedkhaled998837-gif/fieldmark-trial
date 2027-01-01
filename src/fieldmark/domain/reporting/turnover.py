@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from fieldmark.db.store import Store
-from fieldmark.domain.reporting.window import Window, instants, narrow
+from fieldmark.domain.reporting.window import Window, instants
 
 
 @dataclass(frozen=True)
@@ -118,24 +118,19 @@ def stock_turnover(store: Store, *, window: Window) -> TurnoverReport:
     not move has no cover figure at all: dividing by nothing is not a number a
     buyer can use.
     """
-    statement = (
-        "SELECT p.sku AS sku, p.name AS name,"
-        " coalesce(sum(CASE WHEN m.kind = 'issue' THEN -m.quantity ELSE 0 END), 0) AS issued,"
-        " coalesce(sum(CASE WHEN m.kind = 'issue'"
-        " THEN -m.quantity * m.unit_cost_cents ELSE 0 END), 0) AS issued_cents,"
-        " coalesce(sum(m.quantity), 0) AS on_hand,"
-        " coalesce(sum(m.quantity * m.unit_cost_cents), 0) AS tied"
-        " FROM parts p LEFT JOIN stock_moves m ON m.part_id = p.id"
-    )
-    parameters: tuple[str, ...] = ()
-    statement, parameters = narrow(
-        statement,
-        parameters,
-        window,
-        column="m.recorded_at",
-        moments=None if window is None else instants(store, window.start, window.end),
-    )
-    statement += " GROUP BY p.id, p.sku, p.name ORDER BY issued_cents DESC, p.sku"
+    # The window limits usage. The balance also needs the opening shelf.
+    opens, closes = instants(store, window.start, window.end)
+    statement = """
+        SELECT p.sku,p.name,
+        sum(CASE WHEN m.kind IN ('issue','return') AND m.recorded_at>=?
+                 THEN -m.quantity ELSE 0 END) AS issued,
+        sum(CASE WHEN m.kind IN ('issue','return') AND m.recorded_at>=?
+                 THEN -m.quantity*m.unit_cost_cents ELSE 0 END) AS issued_cents,
+        coalesce(sum(m.quantity),0) AS on_hand,
+        coalesce(sum(m.quantity*m.unit_cost_cents),0) AS tied
+        FROM parts p LEFT JOIN stock_moves m ON m.part_id=p.id AND m.recorded_at<?
+        GROUP BY p.id,p.sku,p.name ORDER BY issued_cents DESC,p.sku"""
+    parameters = (opens, opens, closes)
     days = (window.end - window.start).days + 1
     rows = []
     for row in store.query_all(statement, parameters):

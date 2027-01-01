@@ -13,13 +13,15 @@ import sqlite3
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from types import TracebackType
 
-from fieldmark.clock import Clock, format_instant
+from fieldmark.clock import Clock, format_instant, local_day, parse_instant
 from fieldmark.db import connection as db_connection
 from fieldmark.db.migrations import current_version, upgrade
 from fieldmark.db.rows import SqliteRow
+from fieldmark.db.schema import SCHEMA_VERSION
 from fieldmark.errors import EnvironmentFailure
 from fieldmark.ids import IdGenerator
 
@@ -52,6 +54,11 @@ class Store:
         #: UTC day, which is a day behind for everybody east of London after
         #: midnight.
         self.zone = zone
+        connection.create_function(
+            "desk_day",
+            1,
+            lambda value: local_day(parse_instant(value), self.zone).isoformat() if value else None,
+        )
         self.ids = IdGenerator(clock)
         self._depth = 0
 
@@ -74,8 +81,17 @@ class Store:
             raise EnvironmentFailure(
                 f"{path} holds no fieldmark schema: run 'fieldmark init' first", path=str(path)
             )
-        upgrade(connection, clock)
+        if version < SCHEMA_VERSION and not create:
+            connection.close()
+            raise EnvironmentFailure(
+                f"schema {version} needs an upgrade. Run fieldmark init on {path}"
+            )
+        upgrade(connection, clock, zone=zone)
         return store
+
+    def today(self) -> date:
+        """The desk day, in the operator's time zone."""
+        return local_day(self.clock.now(), self.zone)
 
     def close(self) -> None:
         self.connection.close()

@@ -59,7 +59,7 @@ def visit_gaps(store: Store, *, window: Window | None = None) -> VisitGapReport:
     """Read each contract's closed visits and measure how they were spaced."""
     rows = store.query_all(
         "SELECT c.code AS code, cu.code AS customer_code,"
-        " substr(w.completed_at, 1, 10) AS closed_on"
+        " desk_day(w.completed_at) AS closed_on"
         " FROM work_orders w"
         " JOIN service_contracts c ON c.id = w.contract_id"
         " JOIN customers cu ON cu.id = c.customer_id"

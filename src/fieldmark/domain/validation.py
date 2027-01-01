@@ -99,11 +99,12 @@ def check_clock_time(value: str, *, field: str) -> str:
 
 def check_iso_date(value: str | None, *, field: str) -> str | None:
     """Accept an ISO date (YYYY-MM-DD) or nothing at all."""
-    cleaned = optional_text(value, field=field, maximum=10)
-    if cleaned is None:
+    if value is None or not value.strip():
         return None
     try:
-        return date.fromisoformat(cleaned).isoformat()
+        if date.fromisoformat(value).isoformat() != value:
+            raise ValueError
+        return value
     except ValueError as error:
         raise ValidationError(
             f"{field} must be a date written as YYYY-MM-DD", field=field
@@ -129,3 +130,14 @@ def check_choice(value: str, *, field: str, allowed: tuple[str, ...]) -> str:
             f"{field} must be one of {', '.join(allowed)}", field=field, value=value
         )
     return cleaned
+
+
+def event_day(value: str | None, *, field: str, today: date) -> str:
+    if value is not None and not value.strip():
+        raise ValidationError(f"Use YYYY-MM-DD for {field}", field=field)
+    day = check_iso_date(value, field=field) or today.isoformat()
+    if day > today.isoformat():
+        raise ValidationError(
+            f"{field} cannot be in the future. Use YYYY-MM-DD on or before {today}", field=field
+        )
+    return day

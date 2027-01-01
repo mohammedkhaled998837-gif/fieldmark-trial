@@ -113,7 +113,7 @@ def reorder_list(
         "SELECT p.sku AS sku, p.name AS name, p.unit_cost_cents AS cost,"
         " p.reorder_point AS point, coalesce(s.code, '') AS supplier,"
         " coalesce(s.lead_days, 0) AS lead_days,"
-        " coalesce(sum(CASE WHEN m.kind = 'issue'"
+        " coalesce(sum(CASE WHEN m.kind IN ('issue','return')"
         " AND m.recorded_at >= ? AND m.recorded_at < ?"
         " THEN -m.quantity ELSE 0 END), 0) AS consumed,"
         " coalesce(sum(m.quantity), 0) AS on_hand"

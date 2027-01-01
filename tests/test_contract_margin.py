@@ -62,7 +62,7 @@ def test_a_contract_is_read_against_what_serving_it_cost(
     lifecycle.complete(order.id, "replaced the fan motor")
     billing = BillingService(store)
     invoice = billing.invoice_work_order(order.id, number="IN-901")
-    billing.issue(invoice.id, issued_on="2026-03-01")
+    billing.issue(invoice.id, issued_on="2026-03-02")
 
     report = contract_margins(store, window=window(store, days=90))
 

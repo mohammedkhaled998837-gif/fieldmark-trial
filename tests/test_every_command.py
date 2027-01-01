@@ -84,6 +84,9 @@ def test_the_workorder_group_kept_every_command_it_had() -> None:
         "cancel",
         "reopen",
         "hours",
+        "entries",
+        "correct-hours",
+        "correct-part",
         "value",
         "follow-up",
     }
@@ -95,6 +98,8 @@ def test_the_stock_group_kept_every_command_it_had() -> None:
 
     assert set(group.commands) == {
         "add-part",
+        "release",
+        "reprice",
         "parts",
         "retire",
         "add-location",
@@ -177,6 +182,7 @@ def test_the_parser_offers_commands_to_check() -> None:
     found = leaves(cli)
     assert len(found) > 80
     assert ("report", "revenue") in [path for path, _ in found]
+    assert ("invoice", "reverse") in [path for path, _ in found]
     assert ("invoice", "reverse-credit") in [path for path, _ in found]
 
 

@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 
+from tests.desk_day import complete_on
+
 Run = Callable[..., tuple[int, str, str]]
 
 
@@ -44,7 +46,7 @@ def _billable_job(prepared: Run) -> None:
         "--rate",
         "85.00",
     )
-    prepared("workorder", "complete", "WO-1", "--note", "fan replaced")
+    complete_on(prepared, "2026-03-02", "WO-1", "fan replaced")
 
 
 def test_a_job_is_billed_and_issued(prepared: Run) -> None:
