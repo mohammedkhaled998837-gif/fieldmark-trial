@@ -18,6 +18,7 @@
 - Contract gaps stop at the requested day. Draft fees remain unbilled.
 - Matching credits need `--separate`. The payment warning explains how to split a bank transfer.
 - Imports read a file that Excel saved as "CSV UTF-8".
+- The release check reads the contents of the files. On Windows an edit with the same size and date could pass it.
 
 ### Removed
 

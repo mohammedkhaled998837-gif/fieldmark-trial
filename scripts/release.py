@@ -63,6 +63,9 @@ GATE_LOG = Path(".git") / "fieldmark-gates.json"
 #: that was green half a day ago says nothing about the tree now.
 GATE_LOG_MINUTES = 30
 
+#: Files hashed per call, which keeps the command line short enough for Windows.
+HASH_BATCH = 64
+
 
 def gate_digest(head: str, results: dict[str, str]) -> str:
     """One hash over the commit and the gate results, so a log cannot be edited."""
@@ -127,6 +130,35 @@ def changelog_version(path: Path = CHANGELOG) -> str:
     raise SystemExit(f"{path} holds no released version")
 
 
+def rewritten_paths(runner: Runner, root: Path) -> list[str]:
+    """Tracked files whose contents differ from the index, whatever their dates say.
+
+    On Windows an edit that keeps the size and the timestamp survives an index
+    refresh, so git is asked to hash the files as it would when adding them.
+    """
+    status, listing = runner(("git", "ls-files", "--stage", "-z"), root)
+    if status != 0:
+        return ["<git ls-files failed>"]
+    tracked: dict[str, str] = {}
+    for row in listing.split("\0"):
+        if row.startswith("100"):
+            metadata, path = row.split("\t", 1)
+            tracked[path] = metadata.split()[1]
+    paths = list(tracked)
+    changed: list[str] = []
+    for offset in range(0, len(paths), HASH_BATCH):
+        batch = paths[offset : offset + HASH_BATCH]
+        status, output = runner(("git", "hash-object", "--", *batch), root)
+        # Line-ending warnings come back in the same text as the hashes.
+        hashes = re.findall(r"^[0-9a-f]{40,64}$", output, re.MULTILINE)
+        if status != 0 or len(hashes) != len(batch):
+            return ["<git hash-object failed>"]
+        changed.extend(
+            path for path, digest in zip(batch, hashes, strict=True) if digest != tracked[path]
+        )
+    return changed
+
+
 def uncommitted_paths(runner: Runner, root: Path) -> list[str]:
     """Files with changes that are not committed, staged ones included.
 
@@ -134,7 +166,8 @@ def uncommitted_paths(runner: Runner, root: Path) -> list[str]:
     refreshed can report a changed file as clean, which would let a tag land on
     a tree holding work that was never committed. The index is refreshed first,
     then the worktree and the index are both compared against HEAD, and either
-    difference refuses the release.
+    difference refuses the release. A tree that looks clean is then confirmed by
+    the contents of its files.
     """
     # ``update-index --refresh`` exits non-zero when it had work to do, which is
     # exactly the state this check is about, so its status is not an error here.
@@ -148,7 +181,7 @@ def uncommitted_paths(runner: Runner, root: Path) -> list[str]:
         if status != 0:
             return ["<git diff failed>"]
         changed.extend(line.strip() for line in output.splitlines() if line.strip())
-    return sorted(set(changed))
+    return sorted(set(changed)) or rewritten_paths(runner, root)
 
 
 def tag_exists(runner: Runner, root: Path, tag: str) -> bool:

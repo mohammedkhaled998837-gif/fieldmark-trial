@@ -80,6 +80,8 @@ def test_a_file_changed_behind_the_cache_is_still_refused(tmp_path: Path) -> Non
     git("config", "user.name", "Dispatcher")
     target = tmp_path / "notes.txt"
     target.write_text("one\n", encoding="utf-8")
+    # Older than the index, so git has no reason of its own to read the file again.
+    os.utime(target, (1_700_000_000, 1_700_000_000))
     git("add", "notes.txt")
     git("commit", "-q", "-m", "first")
 
