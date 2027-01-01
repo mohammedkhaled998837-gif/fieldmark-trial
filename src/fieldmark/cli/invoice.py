@@ -42,7 +42,7 @@ def from_work_order(context: CliContext, reference: str, number: str, tax_rate: 
     )
     sentence = f"drafted {invoice.number} for {format_money(invoice.total_cents)}"
     emit_record(context, data=asdict(invoice), sentence=sentence)
-    warn_quote(store, job.id, invoice.number)
+    warn_quote(store, job.id, invoice.number, tax_rate)
     return 0
 
 

@@ -426,3 +426,28 @@ def test_hours_on_a_quoted_job_name_the_agreed_price(desk, run):
         assert words in warning
     desk("invoice void F1 --reason price")
     assert desk("invoice from-quote Q1 --number F2")["data"]["total_cents"] == 40000
+
+
+def test_the_printed_command_keeps_the_tax_rate(desk, run):
+    """Typed word for word, the advice bills the agreed price at the rate just named."""
+    desk("quote raise --customer AA --site HQ --number Q1 --line labour:repair:1:366.50")
+    desk("quote send Q1")
+    desk("quote accept Q1 --work-order QJ")
+    desk("workorder start QJ")
+    desk(
+        "workorder hours QJ --technician TT --from 2026-01-12T07:00:00Z "
+        "--to 2026-01-12T12:00:00Z --rate 97.50"
+    )
+    desk("workorder complete QJ --note done")
+    _, _, untaxed = run(*shlex.split("invoice workorder QJ --number F0"))
+    assert "--tax-rate" not in untaxed
+    desk("invoice void F0 --reason price")
+    _, _, warning = run(*shlex.split("invoice workorder QJ --number F1 --tax-rate 20"))
+    withdraw, replace = warning.split(" use ")[1].strip().split(" then ")
+    desk(withdraw.replace("TEXT", "price"))
+    drafted = desk(replace)["data"]
+    assert (drafted["number"], drafted["tax_cents"], drafted["total_cents"]) == (
+        "NEW-F1",
+        7330,
+        43980,
+    )
