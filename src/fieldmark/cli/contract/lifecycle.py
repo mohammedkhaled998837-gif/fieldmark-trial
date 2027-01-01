@@ -35,7 +35,16 @@ def _move(
         "expire": lambda: lifecycle.expire(found.id),
     }
     updated = moves[action]()
-    emit_record(context, data=asdict(updated), sentence=f"{updated.code} is now {updated.status}")
+    from fieldmark.domain.fee_end import excess_fees
+
+    data = asdict(updated)
+    sentence = f"{updated.code} is now {updated.status}"
+    if action == "cancel":
+        fees = list(excess_fees(store, contract=found.id).values())
+        if fees:
+            data["fees"] = [asdict(fee) for fee in fees]
+            sentence += "\n" + "\n".join(fee.action for fee in fees)
+    emit_record(context, data=data, sentence=sentence)
     return 0
 
 

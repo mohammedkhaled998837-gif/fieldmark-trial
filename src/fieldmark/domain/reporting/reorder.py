@@ -118,7 +118,7 @@ def reorder_list(
         " THEN -m.quantity ELSE 0 END), 0) AS consumed,"
         " coalesce(sum(m.quantity), 0) AS on_hand"
         " FROM parts p LEFT JOIN suppliers s ON s.id = p.supplier_id"
-        " LEFT JOIN stock_moves m ON m.part_id = p.id"
+        " LEFT JOIN stock_ledger m ON m.part_id = p.id"
         " WHERE p.active = 1"
         " GROUP BY p.id, p.sku, p.name, p.unit_cost_cents, p.reorder_point, s.code, s.lead_days"
         " ORDER BY p.sku"

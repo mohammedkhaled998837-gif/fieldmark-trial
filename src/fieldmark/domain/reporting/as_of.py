@@ -31,6 +31,7 @@ def at_close(
         ("charge_lines", "issued_on"),
         ("credit_events", "issued_on"),
         ("stock_moves", "desk_day(recorded_at)"),
+        ("stock_ledger", "desk_day(recorded_at)"),
     ):
         store.execute(
             fill(
@@ -134,7 +135,13 @@ def _jobs(store: Store) -> None:
             FROM audit_log WHERE action LIKE 'work_order.%' AND desk_day(recorded_at)<=cut_day()
             AND (json_extract(detail,'$.to') IS NOT NULL OR action='work_order.unbilled')
         )
-        SELECT j.id,j.code,j.customer_id,j.site_id,j.asset_id,j.contract_id,j.kind,j.priority,
+        SELECT j.id,j.code,j.customer_id,j.site_id,
+            CASE WHEN EXISTS (SELECT 1 FROM audit_log WHERE entity_id=j.id
+                AND action='work_order.asset_changed' AND desk_day(recorded_at)>cut_day())
+            THEN (SELECT json_extract(detail,'$.previous') FROM audit_log WHERE entity_id=j.id
+                AND action='work_order.asset_changed' AND desk_day(recorded_at)>cut_day()
+                ORDER BY id LIMIT 1) ELSE j.asset_id END AS asset_id,
+           j.contract_id,j.kind,j.priority,
            j.summary,j.description,j.reported_at,j.scheduled_for,j.assigned_technician_id,
            j.response_due_at,j.resolution_due_at,j.created_at,j.updated_at,j.follows_up_id,
            j.resolution_note,
@@ -211,6 +218,9 @@ def _catalogue(store: Store, day: date) -> None:
             "status": "status_at_close(b.id,b.status) AS status",
         }
         if table == "service_contracts":
+            projections["cancelled_on"] = (
+                "CASE WHEN b.cancelled_on<=cut_day() THEN b.cancelled_on END AS cancelled_on"
+            )
             projections["status"] = (
                 "CASE WHEN b.ends_on<cut_day() AND status_at_close(b.id,b.status)"
                 " IN ('active','suspended') THEN 'expired' "

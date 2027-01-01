@@ -109,7 +109,7 @@ def price_list(store: Store) -> PriceListReport:
     rows = store.query_all(
         "SELECT p.sku AS sku, p.name AS name, p.unit_cost_cents AS cost,"
         " p.sell_price_cents AS price,"
-        " coalesce((SELECT sum(m.quantity) FROM stock_moves m WHERE m.part_id = p.id), 0)"
+        " coalesce((SELECT sum(m.quantity) FROM stock_ledger m WHERE m.part_id = p.id), 0)"
         " AS on_hand"
         " FROM parts p WHERE p.active = 1 ORDER BY p.sku"
     )

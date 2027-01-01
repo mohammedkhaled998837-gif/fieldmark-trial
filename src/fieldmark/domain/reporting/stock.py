@@ -90,8 +90,8 @@ def stock_valuation(store: Store) -> StockValuation:
         " count(*) AS lines, sum(m.quantity) AS quantity, sum(m.cost) AS cost,"
         " sum(m.quantity * p.sell_price_cents) AS retail"
         " FROM (SELECT part_id, location_id, sum(quantity) AS quantity,"
-        " sum(quantity * unit_cost_cents) AS cost"
-        " FROM stock_moves GROUP BY part_id, location_id HAVING sum(quantity) <> 0) m"
+        " sum(value_cents) AS cost"
+        " FROM stock_ledger GROUP BY part_id, location_id HAVING sum(quantity) <> 0) m"
         " JOIN parts p ON p.id = m.part_id"
         " JOIN stock_locations l ON l.id = m.location_id"
         " GROUP BY l.id, l.code, l.name, l.kind"
@@ -159,9 +159,9 @@ def stock_lines(store: Store, *, location: str | None = None) -> StockLines:
     statement = (
         "SELECT p.sku AS sku, p.name AS name, l.code AS location_code,"
         " l.kind AS location_kind, sum(m.quantity) AS quantity,"
-        " sum(m.quantity * m.unit_cost_cents) AS cost,"
+        " sum(m.value_cents) AS cost,"
         " sum(m.quantity * p.sell_price_cents) AS retail"
-        " FROM stock_moves m"
+        " FROM stock_ledger m"
         " JOIN parts p ON p.id = m.part_id"
         " JOIN stock_locations l ON l.id = m.location_id"
         " GROUP BY p.id, p.sku, p.name, l.id, l.code, l.kind"
@@ -171,7 +171,7 @@ def stock_lines(store: Store, *, location: str | None = None) -> StockLines:
     if location is not None:
         statement += " AND l.code = ?"
         parameters = (location.upper(),)
-    statement += " ORDER BY sum(m.quantity * m.unit_cost_cents) DESC, p.sku, l.code"
+    statement += " ORDER BY sum(m.value_cents) DESC, p.sku, l.code"
     return StockLines(
         rows=[
             StockLine(

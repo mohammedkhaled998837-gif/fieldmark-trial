@@ -7,7 +7,7 @@ from dataclasses import asdict
 import click
 
 from fieldmark.cli.context import CliContext
-from fieldmark.cli.desk_text import change_text
+from fieldmark.cli.desk_text import change_text, warn_cover
 from fieldmark.cli.options import customer_option
 from fieldmark.cli.output import emit_record, emit_table, render_table
 from fieldmark.cli.resolve import contract as resolve_contract
@@ -36,6 +36,7 @@ def from_work_order(context: CliContext, reference: str, number: str, tax_rate: 
     """Bill a completed job from its hours and the parts issued to it."""
     store = context.store(write=True)
     job = resolve_workorder(store, reference)
+    warn_cover(store, job.code)
     invoice = BillingService(store).invoice_work_order(
         job.id, number=number, tax_rate_bp=parse_basis_points(tax_rate, field="tax_rate")
     )

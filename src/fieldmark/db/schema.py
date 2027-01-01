@@ -17,7 +17,7 @@ from fieldmark.db.schema_history import (
     MIGRATION_6,
     MIGRATION_7,
 )
-from fieldmark.db.schema_money import MIGRATION_24, MIGRATION_25
+from fieldmark.db.schema_money import MIGRATION_24, MIGRATION_25, MIGRATION_26
 
 MIGRATION_8 = Migration(
     version=8,
@@ -307,6 +307,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     MIGRATION_23,
     MIGRATION_24,
     MIGRATION_25,
+    MIGRATION_26,
 )
 
 SCHEMA_VERSION = MIGRATIONS[-1].version

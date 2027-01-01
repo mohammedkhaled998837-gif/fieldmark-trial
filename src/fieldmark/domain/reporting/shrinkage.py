@@ -95,7 +95,7 @@ def shrinkage(store: Store, *, window: Window | None = None) -> ShrinkageReport:
         "SELECT m.recorded_at AS recorded_at, p.sku AS sku,"
         " p.name AS name,"
         " l.code AS location_code, -m.quantity AS quantity,"
-        " (-m.quantity * m.unit_cost_cents) AS cost, coalesce(m.note, '') AS reason"
+        " (-m.value_cents) AS cost, coalesce(m.note, '') AS reason"
         " FROM stock_moves m"
         " JOIN parts p ON p.id = m.part_id"
         " JOIN stock_locations l ON l.id = m.location_id"

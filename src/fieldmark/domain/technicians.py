@@ -285,7 +285,7 @@ class TechnicianRepository(TechnicianCertificates):
         count the store finds it missing. Empty the van first.
         """
         held = self._store.count(
-            "SELECT coalesce(sum(m.quantity), 0) FROM stock_moves m"
+            "SELECT coalesce(sum(m.quantity), 0) FROM stock_ledger m"
             " JOIN stock_locations l ON l.id = m.location_id"
             " WHERE l.technician_id = ?",
             (technician_id,),

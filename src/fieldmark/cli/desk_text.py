@@ -38,6 +38,8 @@ def change_text(store: Store, change: Mapping[str, Any]) -> str:
         f"Amount {format_money(amount)}  Tax {format_money(tax)}  "
         f"Total {format_money(amount + tax)}",
     ]
+    if change.get("notice"):
+        lines.append(change["notice"])
     if change.get("invoice"):
         lines.append(
             f"Current balance on {change['invoice']}  "
@@ -64,3 +66,19 @@ def future_text(term: Mapping[str, Any]) -> str:
     if not term:
         return "-"
     return f"{format_money(term['next_price_cents'])} from {term['next_from']}"
+
+
+def warn_cover(store: Store, code: str) -> None:
+    """Keep the warning visible alongside both tables and structured output."""
+    import click
+
+    if store.count(
+        "SELECT count(*) FROM work_orders WHERE code=? AND contract_id IS NOT NULL "
+        "AND asset_id IS NULL",
+        (code,),
+    ):
+        click.echo(
+            f"{code} has no asset. Contract cover does not apply. "
+            f"Use workorder set-asset {code} --asset CODE before billing.",
+            err=True,
+        )

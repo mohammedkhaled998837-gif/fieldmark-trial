@@ -107,7 +107,11 @@ def billing_gaps(store: Store, *, as_of: date | None = None) -> GapReport:
         billed = contracts.issued_periods(contract.id, today)
         missing = []
         for start, finish in due:
-            slices = uncovered(start, min(finish, contract.end_date + timedelta(days=1)), billed)
+            slices = uncovered(
+                start,
+                min(finish, today + timedelta(days=1), contract.end_date + timedelta(days=1)),
+                billed,
+            )
             if slices:
                 missing.append(slices[0][0].isoformat())
         gaps.append(

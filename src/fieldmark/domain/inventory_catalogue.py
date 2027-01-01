@@ -156,7 +156,7 @@ class InventoryCatalogue:
         """
         part = self.get(part_id)
         standing = self._store.count(
-            "SELECT coalesce(sum(quantity), 0) FROM stock_moves WHERE part_id = ?", (part_id,)
+            "SELECT coalesce(sum(quantity), 0) FROM stock_ledger WHERE part_id = ?", (part_id,)
         )
         if standing != 0:
             raise ConflictError(

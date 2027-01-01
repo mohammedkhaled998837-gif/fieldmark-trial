@@ -26,7 +26,7 @@ from fieldmark.domain.contract_terms import (
     prorate_slice,
 )
 from fieldmark.domain.sql import fill
-from fieldmark.domain.terms import in_force, price_on
+from fieldmark.domain.terms import price_on
 from fieldmark.domain.validation import check_iso_date
 from fieldmark.errors import ConflictError
 from fieldmark.ids import INVOICE_PERIOD
@@ -55,6 +55,22 @@ class ContractBilling:
             quote_id: str | None = None,
         ) -> Invoice: ...
 
+    def _check_last_day(self, subject: str, code: str, last: str) -> None:
+        row = self._store.query_one(
+            "SELECT cancelled_on FROM service_contracts WHERE id=?", (subject,)
+        )
+        day = row.optional_text("cancelled_on") if row else None
+        if not day:
+            raise ConflictError(
+                "only a contract that has been in force can be billed",
+                id=subject,
+                status="cancelled",
+            )
+        if (check_iso_date(last, field="to") or "") > day:
+            raise ConflictError(
+                f"{code} ended on {day}. Use invoice contract {code} with --to {day} or earlier"
+            )
+
     def invoice_contract_period(
         self, contract_id: str, *, number: str, first: str, last: str
     ) -> Invoice:
@@ -65,15 +81,9 @@ class ContractBilling:
             # between the read and the write billed a fee the agreement no
             # longer carried, or one that had already been taken off the book.
             contract = self._contracts.get(contract_id)
-            if contract.status not in {"active", "suspended", "expired"} and not (
-                contract.status == "cancelled"
-                and in_force(
-                    self._store,
-                    contract.id,
-                    date.fromisoformat(check_iso_date(last, field="to") or ""),
-                    contract.status,
-                )
-            ):
+            if contract.status == "cancelled":
+                self._check_last_day(contract_id, contract.code, last)
+            elif contract.status not in {"active", "suspended", "expired"}:
                 raise ConflictError(
                     "only a contract that has been in force can be billed",
                     id=contract_id,

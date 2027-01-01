@@ -40,7 +40,8 @@ precede the withdrawal. A genuine earlier receipt keeps its bank day.
 Payments and refunds are checked separately. A reference matches across the
 customer's bills. Without a reference the same bill, day, amount and method
 match. A different explanation alone does not make another refund.
-Use `--separate` only after verifying a distinct transaction. It leaves
+For a bank transfer split across two bills, use the same reference on both
+and add `--separate` on the second. Verify each share first. The flag leaves
 the payment and refund limits in place. After reversal, reuse the reference
 on or after the reversal day. Reports and CSV files show a reversal as a
 negative entry in the original category on its own day. The original stays
@@ -165,7 +166,7 @@ serial number together identify a unit across the whole database.
 | `contract activate --customer REF REFERENCE` | Put a drafted contract into force. |
 | `contract suspend --customer REF REFERENCE --reason TEXT` | Stop attending while the contract stands. |
 | `contract resume --customer REF REFERENCE` | Put a suspended contract back into force. |
-| `contract cancel --customer REF REFERENCE --reason TEXT` | End a contract early. Bill any completed service periods still outstanding first. |
+| `contract cancel --customer REF REFERENCE --reason TEXT` | Bill completed periods first. The cancellation day is the last day served. Check each draft to void and each unused fee to credit in the result. |
 | `contract expire --customer REF REFERENCE` | Close a contract that has reached its end date. Earlier service and signed bills remain visible. |
 | `contract renew --customer REF REF --code CODE [--starts DATE]` | Draft the next term on the same terms; the new term starts the day after the old one ends. |
 | `contract periods --customer REF REFERENCE --from DATE --to DATE` | Show the billing periods in a range. |
@@ -182,7 +183,8 @@ and no new promises.
 
 | Command | Purpose |
 | --- | --- |
-| `workorder open --customer REF --site REF --code CODE --kind KIND --priority LEVEL --summary TEXT [--description TEXT] [--asset REF] [--contract REF] [--reported ISO]` | Open a job. The reported time cannot be more than a month ahead, so a year typed wrong is refused instead of becoming a job that is never late. |
+| `workorder set-asset REFERENCE --asset REF` | Attach or correct equipment at the job site before billing. The contract must cover it on the reported day. Void any blocking bill first. |
+| `workorder open --customer REF --site REF --code CODE --kind KIND --priority LEVEL --summary TEXT [--description TEXT] [--asset REF] [--contract REF] [--reported ISO]` | Open a job. A contract without equipment gives no cover. Opening, completion and `report unbilled` warn the desk. The reported time cannot be more than a month ahead, so a year typed wrong is refused instead of becoming a job that is never late. |
 | `workorder list --customer REF [--site REF]` | List jobs. |
 | `workorder show REFERENCE` | Show a job, its hours and its promises. |
 | `workorder schedule REFERENCE --technician REF --at ISO` | Book a technician. |
@@ -195,7 +197,7 @@ and no new promises.
 | `workorder follow-up REFERENCE [--code CODE] [--summary TEXT] [--technician REF] [--at WHEN]` | Open a return visit that follows a job already in the book. A cancelled job cannot be followed: it was work nobody did, and the callback page would count a return to a fault the trade never attended. |
 | `workorder entries REFERENCE` | Read the entry ID, technician, times, rate and billability or part, location and quantity. Corrections show the operator, day, reason, before and after values, amount, tax, total and current balance. |
 | `workorder correct-hours REFERENCE ENTRY [--from ISO] [--to ISO] [--rate AMOUNT] [--billable] --reason TEXT` | Supply the corrected values. Use `--unbillable` to give the time away. A sent bill posts just the difference today, using its tax and cover. |
-| `workorder correct-part REFERENCE ENTRY --quantity N --reason TEXT` | Give the actual total fitted, including zero. The difference moves out of or back into the same location at the original cost. The charge uses the billed price and markup. |
+| `workorder correct-part REFERENCE ENTRY --quantity N --reason TEXT` | Give the actual total fitted, including zero. Additional units leave at moving average. Returns undo the latest fittings first at their own cost. The charge uses the billed price and markup. |
 | `workorder hours REFERENCE --technician REF --from ISO --to ISO --rate AMOUNT [--unbillable]` | Record time on the job. A billable hour at nothing is refused: work given away is booked unbillable. A day that has not happened yet is refused: planning belongs on the rota, and hours written for a future day would be counted as work done. |
 | `workorder value REFERENCE` | The labour the job would charge after applying cover. |
 
@@ -222,15 +224,21 @@ A visit cannot be booked for a time before the job was reported.
 
 ## invoice
 
+A draft locks both the job and its accepted quote. Voiding it frees both
+routes. Only issued bills count as income. On a fixed quote, correcting
+hours or parts adjusts work and stock while the bill keeps the quoted
+price. Use `workorder follow-up REFERENCE` for extra work.
+
+
 | Command | Purpose |
 | --- | --- |
 | `invoice workorder REFERENCE --number NUMBER [--tax-rate PERCENT]` | Draft the labour and parts for a completed job at the fitted prices, with cover, markup and any customer tax exemption. A withdrawn job can be billed again under a fresh number. |
 | `invoice contract --customer REF REFERENCE --number NUMBER --from DATE --to DATE` | Bill contract periods. Both dates are billed days, and nothing past the contract end is billed. |
 | `invoice reverse REFERENCE ENTRY --reason TEXT [--on DATE]` | Take back a mistaken payment or refund by the entry ID from `invoice show`. Defaults to today. The day must fall between the original entry and today, inclusive. Reverse a mistaken dependent refund first. |
 | `invoice reverse-credit CREDIT-NUMBER --reason TEXT` | Restore the credited amount and tax on the reversal day. The earlier credit keeps its date. |
-| `invoice credit NUMBER --credit-number NUMBER --amount AMOUNT --reason TEXT [--issued DATE]` | Take money off an invoice that already went out. The gross credit includes tax. The limit is the adjusted bill less standing credits. Payments do not reduce this limit. Excess money on a paid or part-paid bill stays available to refund. |
+| `invoice credit NUMBER --credit-number NUMBER --amount AMOUNT --reason TEXT [--issued DATE] [--separate]` | A matching bill, day, amount and reason require `--separate` even under a new number. Take money off an invoice that already went out. The gross credit includes tax. The limit is the adjusted bill less standing credits. Payments do not reduce this limit. Excess money on a paid or part-paid bill stays available to refund. |
 | `invoice from-quote QUOTE --number NUMBER [--tax-rate PERCENT]` | Bill an accepted quote at the prices it was quoted at. |
-| `invoice issue REFERENCE [--on DATE]` | Issue the bill and set its due date. A job must be completed by the issue day. Contract fees can be billed in advance. |
+| `invoice issue REFERENCE [--on DATE]` | Issue the bill and set its due date. A job must be completed by the issue day. Contract fees can be billed in advance. Replace a draft extending past cancellation before issue. |
 | `invoice pay REFERENCE --amount AMOUNT --on DATE --method METHOD [--reference TEXT] [--separate]` | Record money received. Confirm a distinct matching payment with `--separate`. |
 | `invoice refund REF --amount X --on DATE --method M --reason TEXT [--for-void] [--reference REF] [--separate] [--json]` | Return cash on the day it left. A refund cannot exceed cash held on that day or leave a later refund unfunded. Where a correction releases an overpayment, return only the excess still held. If all remaining cash went back before withdrawal, record that exact amount with --for-void and then use invoice void. |
 | `invoice void REFERENCE --reason TEXT` | Withdraw a draft or reverse the charge and tax today. First reverse standing credits. Reverse mistaken receipts with `invoice reverse` or record money actually returned with `invoice refund`. A billed job returns to completed and can be billed again under a fresh number. |
@@ -277,12 +285,23 @@ closes, or neither happens.
 
 ## stock
 
+Moving average is calculated per part and location. Transfers keep the
+outgoing value and the last unit clears the balance. Counts use the same
+average, with catalogue cost for gains from zero. On upgrade existing
+stock keeps its recorded value.
+If an old empty shelf still carries money, the upgrade lists that residue
+separately in `report stock-moves` as `opening_balance` on the upgrade day.
+The next delivery starts at its own cost.
+
+
 | Command | Purpose |
 | --- | --- |
 | `stock add-part --sku SKU --name NAME --category CLASS --cost AMOUNT --price AMOUNT [--unit UNIT] [--reorder-point N]` | Add a part. |
 | `stock parts` | The current catalogue with the next selling price and its first day, if scheduled. |
 | `stock add-location --code CODE --name NAME --kind warehouse\|van [--technician REF]` | Add a shelf or a van. |
 | `stock receive --part REF --location REF --quantity N [--cost AMOUNT] [--on DATE]` | Stock arriving. |
+| `stock receipts --part REF --location REF` | List receipt IDs, arrival days, latest quantities and unit costs, including deliveries from purchase orders. |
+| `stock correct-receipt ENTRY [--quantity N] [--cost AMOUNT] --reason TEXT` | Give a corrected total quantity or unit cost. The difference posts today under `receipt_change`. Earlier issues and the order stay unchanged. The remaining stock must be able to carry the adjustment. |
 | `stock adjust --part REF --location REF --quantity N --note TEXT` | Correct a count. A correction that takes the shelf below what a job is promised is refused: the promise would stand with nothing behind it, and a stocktake that really found less is recorded with `stock count`, which says so on the record. |
 | `stock retire REF` | Take a part off the catalogue. Refused while any of it still stands on a shelf or a job is promised some: the valuation would keep the stock, the reorder page would stop asking for it, and nobody could find the line again to sell it. |
 | `stock transfer --part REF --from REF --to REF --quantity N` | Move stock between two places, both legs at once. Nothing that is promised to a job can be transferred away from the shelf holding it, and nothing lands on the van of a technician who is no longer active; taking stock off that van still works, so the shelf can have it back. |
@@ -344,7 +363,7 @@ cannot be booked at all.
 | `report technician-cost [--days N] [--until DATE] [--since DATE]` | What each technician's booked hours cost against what they billed, thinnest first: the hours, the cost at their own cost rate, the value of the billable ones, the margin and its share. The scorecard values the hours at what was charged and the margin page shares a job's money across the hands that did it; neither says what the hours cost. Only time actually booked counts, because the rota is a promise. |
 | `report contract-parts [--days N] [--until DATE] [--since DATE]` | What the parts fitted under each contract cost the shelf, what the customer was charged for them, and the markup that was kept. A contract that fits parts and bills none shows a negative markup rather than a quiet zero. |
 | `report contract-margin [--days N] [--until DATE] [--since DATE]` | What each contract billed over the window, what its work cost in labour at the technician's own rate and in parts at cost, and the margin left with its share. A contract that cost but never billed stays in the list at zero, because that is the row worth seeing. |
-| `report contract-unbilled [--as-of DATE]` | Fee for service already delivered through the day before the cutoff. Partial periods use the rate for that period and exclude only slices already issued. |
+| `report contract-unbilled [--as-of DATE]` | Fee for service already delivered through the day before the cutoff. Partial periods use the rate for that period and exclude only slices already issued. A cancelled term includes its final day. |
 | `report visit-gap [--days N] [--until DATE] [--since DATE]` | How long each contract went between visits, the quietest first: the visits, the last one, the days since, the average gap and the longest. The cover page says how much of the estate the work reached and the plan page measures the visits promised; neither says how they were spaced, and two visits in one week then eleven months of nothing is a contract the customer pays for and does not see. A visit is a job closed under the contract. |
 | `report warranty-cost [--days N] [--until DATE] [--since DATE]` | What the warranty promise cost while it was standing: for each account, the jobs done on a machine whose cover ran to the day the job was reported, what they billed and what their parts and hours came to, dearest first. The warranty page says which machines are covered and until when; this says what the promise has been costing. Costed with the same rule as `report job`. |
 | `report quote-margin [--days N] [--until DATE] [--since DATE]` | What the accepted quotes left once the work they opened was done: the price agreed, the parts and hours the job took, the margin and its share, thinnest first. A quote that never opened a job is left out, because there is nothing to measure it against yet. Costed with the same rule as `report job`. |
@@ -398,7 +417,7 @@ cannot be booked at all.
 | `report tax [--year YYYY] [--until DATE] [--by-rate] [--since DATE]` | Tax charged on invoices that went out and the tax the credits gave back, quarter by quarter. Tax counts in the quarter of the invoice; a credit counts in the quarter the credit note was issued. A void offsets the charge on the withdrawal day. Corrections and credit reversals enter the quarter in which they happen. The `NET OF TAX` column is the turnover before tax, not the turnover after credits; the credits have their own column, because a credit is a gross figure and its tax is the share it hands back. `--until` stops at a day for a part-year filing: nothing issued after it is counted, and a quarter that starts after it is not shown, so a quarter in progress is never read as a quarter with nothing in it. Gather the filing under the tax rate each invoice line carried, with the tax charged and the tax the credits handed back at each rate. |
 | `report cash [--months N] [--until DATE] [--since DATE]` | Money that moved: what came in, what went back out, and what the month kept. A payment counts on the day it was received and a refund on the day it went back, which are the days the bank saw them. |
 | `report revenue [--months N] [--by-customer] [--until DATE] [--since DATE]` | Billed, credited, net, collected, refunded and cash after refunds, month by month. Gather the window under the account the billing came from, with what each was billed, credited, collected and what it left. |
-| `report earned [--months N] [--customer CODE] [--contract CODE] [--until DATE]` | Choose the account with `--customer` when a contract code is shared. Fees are earned across their service days. The credit column includes tax. Only the amount before tax reduces earnings. A withdrawal offsets past earnings in the withdrawal month and cancels future slices. A replacement never doubles an earlier month. Use `--until` to stop at a month close. |
+| `report earned [--months N] [--customer CODE] [--contract CODE] [--until DATE]` | Choose the account with `--customer` when a contract code is shared. Fees are earned across their service days. The credit column includes tax. Earning stops on cancellation. Later credits before tax clear money ahead on that bill first. Only the rest reduces earnings. A withdrawal offsets past earnings in the withdrawal month and cancels future slices. A replacement never doubles an earlier month. Use `--until` to stop at a month close. |
 | `report warranty [--days N] [--as-of YYYY-MM-DD] [--by-band] [--by-customer] [--by-site] [--by-category] [--by-month]` | Equipment whose warranty runs out, and the ones already out of cover. Gather the machines by how much cover they have left, the tightest first. Gather the machines under the account that owns them, with how many lose cover and the tightest one. Gather the machines under the place they stand, with how many lose cover there. Gather the machines under the kind of equipment they are, which is the replacement plan. Gather the machines under the month their cover ends, which is the budget the replacement asks for. |
 | `report variance [--days N] [--until YYYY-MM-DD] [--by-location] [--by-part] [--by-reason] [--by-month] [--since DATE]` | Stock adjustments from stocktakes, worst cost first, as the shrinkage the counts found. Gather the adjustments under the place the count happened, the biggest loss first. Gather the adjustments under the part that kept coming out wrong, across every place it sits. Gather the adjustments under the reason the counter wrote on them, the dearest first. Gather the adjustments under the month the count happened, so a loss that lands in one month reads apart from a leak. |
 | `report certificates [--days N] [--as-of YYYY-MM-DD] [--by-technician] [--by-month] [--by-band] [--by-name]` | Technician certificates expiring soon, and the ones already lapsed. `--by-technician` gathers them under the person who holds them, soonest expiry first. Gather the certificates under the month they run out, soonest month first. Gather the certificates by how much cover is left, with the people each stretch would take off the rota. Gather the certificates by the permission they grant, so one course for six people can be booked as one. |

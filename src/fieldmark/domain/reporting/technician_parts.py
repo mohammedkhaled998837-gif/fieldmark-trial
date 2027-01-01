@@ -56,7 +56,7 @@ def technician_parts(store: Store, *, window: Window | None = None) -> Technicia
     rows = store.query_all(
         "SELECT t.code AS code, t.name AS name, w.id AS work_order_id,"
         " sum(l.minutes) AS minutes,"
-        " coalesce((SELECT sum((-m.quantity) * m.unit_cost_cents) FROM stock_moves m"
+        " coalesce((SELECT sum(-m.value_cents) FROM stock_moves m"
         "  WHERE m.work_order_id = w.id AND m.kind IN ('issue','return')), 0) AS parts"
         " FROM work_order_labour l"
         " JOIN technicians t ON t.id = l.technician_id"
@@ -78,7 +78,7 @@ def technician_parts(store: Store, *, window: Window | None = None) -> Technicia
         row.text("work_order_id"): row.integer("parts")
         for row in store.query_all(
             "SELECT m.work_order_id AS work_order_id,"
-            " sum((-m.quantity) * m.unit_cost_cents) AS parts"
+            " sum(-m.value_cents) AS parts"
             " FROM stock_moves m WHERE m.kind IN ('issue','return') AND m.work_order_id IS NOT NULL"
             " GROUP BY m.work_order_id"
         )

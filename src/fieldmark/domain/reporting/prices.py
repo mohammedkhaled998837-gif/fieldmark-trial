@@ -145,7 +145,7 @@ def part_prices(store: Store, *, window: Window) -> PriceReport:
     rows = store.query_all(
         "SELECT p.id AS part_id, p.sku AS sku, p.name AS name,"
         " count(*) AS receipts,"
-        " coalesce((SELECT sum(m2.quantity) FROM stock_moves m2"
+        " coalesce((SELECT sum(m2.quantity) FROM stock_ledger m2"
         " WHERE m2.part_id = p.id), 0) AS on_hand"
         " FROM parts p JOIN stock_moves m ON m.part_id = p.id"
         " WHERE m.kind = 'receipt' AND m.recorded_at >= ? AND m.recorded_at < ?"
@@ -246,9 +246,8 @@ def prices_by_month(store: Store, *, window: Window) -> list[MonthPrices]:
     """
     rows = store.query_all(
         "SELECT m.recorded_at AS recorded_at, m.part_id AS part_id,"
-        " abs(m.quantity) AS units,"
-        " abs(m.quantity) * m.unit_cost_cents AS spend"
-        " FROM stock_moves m WHERE m.kind = 'receipt'"
+        " m.quantity AS units,m.value_cents AS spend,m.kind"
+        " FROM stock_ledger m WHERE m.kind IN ('receipt','receipt_change')"
         " AND m.recorded_at >= ? AND m.recorded_at < ?",
         instants(store, window.start, window.end),
     )
@@ -260,7 +259,7 @@ def prices_by_month(store: Store, *, window: Window) -> list[MonthPrices]:
         arrived_on = local_day(parse_instant(row.text("recorded_at")), store.zone)
         month = arrived_on.strftime("%Y-%m")
         counted = totals.setdefault(month, [0, 0, 0])
-        counted[0] += 1
+        counted[0] += int(row.text("kind") == "receipt")
         counted[1] += row.integer("units")
         counted[2] += row.integer("spend")
         parts_seen.setdefault(month, set()).add(row.text("part_id"))
@@ -275,7 +274,7 @@ def prices_by_month(store: Store, *, window: Window) -> list[MonthPrices]:
                 parts=len(parts_seen[month]),
                 units=units,
                 spend_cents=spend,
-                average_cents=0 if units == 0 else divide_rounded(spend, units),
+                average_cents=0 if units <= 0 or spend < 0 else divide_rounded(spend, units),
             )
         )
     return found

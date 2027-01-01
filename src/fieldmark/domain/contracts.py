@@ -375,6 +375,7 @@ class ContractRepository(ContractEdits):
         rows = self._store.query_all(
             """SELECT p.period_start,p.period_end FROM invoice_periods p
             JOIN invoices i ON i.id=p.invoice_id WHERE p.contract_id=? AND i.issued_on<=?
+            AND i.status!='draft'
             AND (i.voided_at IS NULL OR desk_day(i.voided_at)>?)""",
             (contract_id, day.isoformat(), day.isoformat()),
         )

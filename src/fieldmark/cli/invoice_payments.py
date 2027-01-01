@@ -121,6 +121,7 @@ def void(context: CliContext, reference: str, reason: str) -> int:
 @click.option("--amount", required=True, help="How much to take off, for example 120.00.")
 @click.option("--reason", required=True, help="Why the customer is being credited.")
 @click.option("--issued", default=None, help="Date the credit is given, YYYY-MM-DD.")
+@click.option("--separate", is_flag=True, help="Confirm a distinct matching credit.")
 @click.pass_obj
 def credit(
     context: CliContext,
@@ -129,6 +130,7 @@ def credit(
     amount: str,
     reason: str,
     issued: str | None,
+    separate: bool,
 ) -> int:
     """Take money off an invoice that already went out."""
     store = context.store(write=True)
@@ -142,6 +144,7 @@ def credit(
         amount_cents=parse_cents(amount, field="amount"),
         reason=reason,
         issued_on=issued,
+        separate=separate,
     )
     sentence = (
         f"credited {format_money(note.amount_cents)} on {invoice.number}"

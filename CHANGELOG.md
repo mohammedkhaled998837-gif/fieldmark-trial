@@ -1,7 +1,20 @@
 ## [Unreleased]
 
+## [0.106.0] - 2027-01-01
+
+### Added
+
+- `workorder set-asset` attaches or corrects equipment before billing.
+- `stock receipts` lists deliveries. `stock correct-receipt` records a corrected quantity or cost today.
+
 ### Fixed
 
+- A quote and its job share one bill. The job earns the agreed price, even after a correction to the work.
+- Jobs missing the machine their contract covers warn the desk before billing.
+- Moving average follows stock through issues, returns, counts and transfers. Existing stock keeps its recorded value on upgrade.
+- Cancelling cover names bills running past the last day. Replace those drafts before issue. Unearned fees stay visible until credited.
+- Contract gaps stop at the requested day. Draft fees remain unbilled.
+- Matching credits need `--separate`. The payment warning explains how to split a bank transfer.
 - Imports read a file that Excel saved as "CSV UTF-8".
 
 ### Removed

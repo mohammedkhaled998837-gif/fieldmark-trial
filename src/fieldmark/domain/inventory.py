@@ -30,6 +30,7 @@ from fieldmark.domain.inventory_types import (
     Reservation,
     StockLocation,
 )
+from fieldmark.domain.stock_cost import share, shelf_cost
 from fieldmark.domain.technicians import TechnicianRepository
 from fieldmark.domain.validation import (
     check_choice,
@@ -149,6 +150,7 @@ class InventoryRepository(InventoryReservations, InventoryCatalogue):
         note: str | None = None,
         unit_cost_cents: int | None = None,
         recorded_on: date | None = None,
+        transfer_value: int | None = None,
     ) -> int:
         """Move stock, returning the on-hand figure afterwards.
 
@@ -161,18 +163,7 @@ class InventoryRepository(InventoryReservations, InventoryCatalogue):
         part = self.get(part_id)
         place = self._location(location_id)
         chosen_kind = check_choice(kind, field="kind", allowed=MOVE_KINDS)
-        floor = -1_000_000 if chosen_kind == "adjustment" else 0
-        amount = check_integer(quantity, field="quantity", minimum=floor)
-        if chosen_kind == "adjustment":
-            if amount == 0:
-                raise ValidationError("an adjustment must move at least one unit", field="quantity")
-            if optional_text(note, field="note", maximum=500) is None:
-                raise ValidationError("an adjustment needs a note saying why", field="note")
-            signed = amount
-        else:
-            if amount == 0:
-                raise ValidationError("a move must move at least one unit", field="quantity")
-            signed = -amount if chosen_kind in {"issue", "transfer_out"} else amount
+        signed = _signed_quantity(chosen_kind, quantity, note)
         self._refuse_a_van_off_the_road(place, signed)
         self._refuse_a_correction_below_the_promises(part_id, place.id, chosen_kind, signed)
         self._refuse_a_move_from_the_future(recorded_on)
@@ -206,11 +197,16 @@ class InventoryRepository(InventoryReservations, InventoryCatalogue):
                 raise ConflictError(
                     "a retired part cannot take stock", part_id=part_id, kind=chosen_kind
                 )
+            value = abs(signed) * cost
+            if signed < 0 or chosen_kind == "adjustment":
+                value = shelf_cost(self._store, part_id, location_id, abs(signed), cost)
+            elif chosen_kind == "transfer_in" and transfer_value is not None:
+                value = transfer_value
             move_id = self._store.ids.new(PART)
             self._store.execute(
                 "INSERT INTO stock_moves (id, part_id, location_id, kind, quantity,"
-                " work_order_id, note, recorded_at, created_at, unit_cost_cents)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " work_order_id, note, recorded_at, created_at, unit_cost_cents,extended_cents)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     move_id,
                     part_id,
@@ -221,7 +217,8 @@ class InventoryRepository(InventoryReservations, InventoryCatalogue):
                     optional_text(note, field="note", maximum=500),
                     recorded_at,
                     format_instant(self._store.clock.now()),
-                    cost,
+                    share(value, abs(signed), 1),
+                    -value if signed < 0 else value,
                 ),
             )
             on_hand = self.on_hand(part_id, location_id)
@@ -245,10 +242,71 @@ class InventoryRepository(InventoryReservations, InventoryCatalogue):
             )
         return on_hand
 
+    def correct_receipt(
+        self, entry: str, *, quantity: int | None, cost: int | None, reason: str
+    ) -> int:
+        """Post only the difference today, leaving earlier moves and jobs intact."""
+        from fieldmark.domain.validation import require_text
+
+        clean = require_text(reason, field="reason", maximum=500)
+        with self._store.transaction():
+            row = self._store.query_one("SELECT * FROM current_receipts WHERE id=?", (entry,))
+            if not row:
+                raise ConflictError(
+                    "Unknown receipt. Use stock receipts --part SKU --location CODE"
+                )
+            part, place = row.text("part_id"), row.text("location_id")
+            units = (
+                row.integer("units")
+                if quantity is None
+                else check_integer(quantity, field="quantity", minimum=0)
+            )
+            price = (
+                row.integer("cost")
+                if cost is None
+                else check_integer(cost, field="cost", minimum=0)
+            )
+            delta = units - row.integer("units")
+            value = units * price - row.integer("units") * row.integer("cost")
+            if not delta and not value:
+                raise ConflictError(
+                    f"No change. Use stock correct-receipt {entry} "
+                    "with a changed --quantity or --cost and --reason TEXT"
+                )
+            self._refuse_a_van_off_the_road(self._location(place), delta)
+            self._refuse_a_correction_below_the_promises(part, place, "adjustment", delta)
+            if delta > 0 and not self.get(part).active:
+                raise ConflictError("Retired part. Check stock parts for the current code")
+            left = self.on_hand(part, place) + delta
+            balance = (
+                self._store.count(
+                    "SELECT sum(value_cents) FROM stock_ledger WHERE part_id=? AND location_id=?",
+                    (part, place),
+                )
+                + value
+            )
+            if balance < 0 or (left == 0 and balance):
+                raise ConflictError(
+                    "The remaining stock cannot carry that cost change. "
+                    "Check stock receipts --part SKU --location CODE and report stock-moves"
+                )
+            self._store.execute(
+                """INSERT INTO receipt_changes(receipt_id,quantity,cost,
+                   delta_units,delta_value,recorded_at,reason) VALUES(?,?,?,?,?,?,?)""",
+                (entry, units, price, delta, value, format_instant(self._store.clock.now()), clean),
+            )
+            self._store.audit(
+                "stock.receipt_corrected",
+                ENTITY,
+                entry,
+                {"units": units, "cost_cents": price, "reason": clean, "change_cents": value},
+            )
+            return value
+
     def on_hand(self, part_id: str, location_id: str) -> int:
         """How many of a part stand in one place, as the sum of its moves."""
         return self._store.count(
-            "SELECT coalesce(sum(quantity), 0) FROM stock_moves"
+            "SELECT coalesce(sum(quantity), 0) FROM stock_ledger"
             " WHERE part_id = ? AND location_id = ?",
             (part_id, location_id),
         )
@@ -340,6 +398,7 @@ class InventoryRepository(InventoryReservations, InventoryCatalogue):
                     location_id=from_location_id,
                     available=free,
                 )
+            value = shelf_cost(self._store, part_id, from_location_id, quantity, 0)
             out = self.record_move(
                 part_id=part_id,
                 location_id=from_location_id,
@@ -350,6 +409,7 @@ class InventoryRepository(InventoryReservations, InventoryCatalogue):
                 part_id=part_id,
                 location_id=to_location_id,
                 kind="transfer_in",
+                transfer_value=value,
                 quantity=quantity,
             )
         return out, into
@@ -372,3 +432,20 @@ class InventoryRepository(InventoryReservations, InventoryCatalogue):
                 work_order_id=order.id,
                 contract_id=order.contract_id,
             )
+
+
+def _signed_quantity(chosen_kind: str, quantity: int, note: str | None) -> int:
+    """Only counts take a signed quantity from the desk."""
+    floor = -1_000_000 if chosen_kind == "adjustment" else 0
+    amount = check_integer(quantity, field="quantity", minimum=floor)
+    if chosen_kind == "adjustment":
+        if amount == 0:
+            raise ValidationError("an adjustment must move at least one unit", field="quantity")
+        if optional_text(note, field="note", maximum=500) is None:
+            raise ValidationError("an adjustment needs a note saying why", field="note")
+        signed = amount
+    else:
+        if amount == 0:
+            raise ValidationError("a move must move at least one unit", field="quantity")
+        signed = -amount if chosen_kind in {"issue", "transfer_out"} else amount
+    return signed

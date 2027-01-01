@@ -87,6 +87,7 @@ def test_the_workorder_group_kept_every_command_it_had() -> None:
         "entries",
         "correct-hours",
         "correct-part",
+        "set-asset",
         "value",
         "follow-up",
     }
@@ -104,6 +105,8 @@ def test_the_stock_group_kept_every_command_it_had() -> None:
         "retire",
         "add-location",
         "receive",
+        "receipts",
+        "correct-receipt",
         "adjust",
         "transfer",
         "reserve",

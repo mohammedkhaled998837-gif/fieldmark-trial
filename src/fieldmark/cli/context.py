@@ -61,6 +61,15 @@ class CliContext:
                     f"Unknown cancellation day for {row.text('number')}. No date in audit trail.",
                     err=True,
                 )
+            for row in self._store.query_all(
+                "SELECT code FROM service_contracts c WHERE status='cancelled' "
+                "AND cancelled_on IS NULL AND NOT EXISTS (SELECT 1 FROM audit_log "
+                "WHERE entity_id=c.id AND action='contract.cancelled')"
+            ):
+                click.echo(
+                    f"Unknown cancellation day for {row.text('code')}. No date in audit trail.",
+                    err=True,
+                )
         elif write and self._store.actor is None:
             self._store.actor = actor
         return self._store

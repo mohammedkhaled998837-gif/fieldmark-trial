@@ -78,7 +78,7 @@ def upgrade(connection: sqlite3.Connection, clock: Clock, *, zone: str = "UTC") 
             database_version=version,
             supported_version=SCHEMA_VERSION,
         )
-    if version < 24:
+    if version < 26:
         connection.create_function(
             "migration_day", 1, lambda value: local_day(parse_instant(value), zone).isoformat()
         )

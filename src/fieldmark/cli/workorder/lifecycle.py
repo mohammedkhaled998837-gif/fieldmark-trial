@@ -7,6 +7,7 @@ from dataclasses import asdict
 import click
 
 from fieldmark.cli.context import CliContext
+from fieldmark.cli.desk_text import warn_cover
 from fieldmark.cli.output import emit_record
 from fieldmark.cli.resolve import workorder as resolve_workorder
 from fieldmark.cli.workorder import group
@@ -28,6 +29,7 @@ def _move(context: CliContext, reference: str, action: str, note: str | None = N
         "invoiced": lambda: lifecycle.mark_invoiced(job.id),
     }
     if action == "complete":
+        warn_cover(store, job.code)
         for row in store.query_all(
             "SELECT id FROM part_reservations WHERE status='held' AND work_order_id=?", (job.id,)
         ):

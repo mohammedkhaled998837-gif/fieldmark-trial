@@ -133,14 +133,22 @@ class WorkOrderLifecycle:
                 "a completed job needs a resolution note",
                 field="resolution_note",
             )
-        return self._transition(
-            work_order_id,
-            "completed",
-            extra={
-                "completed_at": format_instant(self._store.clock.now()),
-                "resolution_note": clean,
-            },
-        )
+        with self._store.transaction():
+            completed = self._transition(
+                work_order_id,
+                "completed",
+                extra={
+                    "completed_at": format_instant(self._store.clock.now()),
+                    "resolution_note": clean,
+                },
+            )
+            if self._store.count(
+                """SELECT count(*) FROM quotes q JOIN invoices i
+                ON i.quote_id=q.id WHERE q.work_order_id=? AND i.status!='void'""",
+                (work_order_id,),
+            ):
+                return self.mark_invoiced(work_order_id)
+            return completed
 
     def cancel(self, work_order_id: str, reason: str) -> WorkOrder:
         """Drop the job, on the record, and give its visit back.

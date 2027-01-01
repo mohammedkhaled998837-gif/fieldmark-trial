@@ -113,7 +113,7 @@ def contract_margins(store: Store, *, window: Window) -> ContractMarginReport:
             "  GROUP BY w.contract_id"
             "), part_cost AS ("
             "  SELECT w.contract_id AS contract_id,"
-            "    coalesce(sum((-m.quantity) * m.unit_cost_cents), 0) AS cost"
+            "    coalesce(sum(-m.value_cents), 0) AS cost"
             "  FROM stock_moves m"
             "  JOIN parts p ON p.id = m.part_id"
             "  JOIN work_orders w ON w.id = m.work_order_id"

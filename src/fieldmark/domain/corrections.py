@@ -18,12 +18,15 @@ from fieldmark.errors import ConflictError, ValidationError
 from fieldmark.ids import PART
 from fieldmark.money import apply_basis_points
 
+FIXED = "Fixed quote price unchanged. For extra work use workorder follow-up with the job code."
+
 
 def history(
     store: Store, *, job: str | None = None, invoice_id: str | None = None
 ) -> list[dict[str, object]]:
     rows = store.query_all(
-        "SELECT a.*,i.number FROM corrections a LEFT JOIN invoices i ON i.id=a.invoice_id "
+        "SELECT a.*,i.number,i.quote_id FROM corrections a LEFT JOIN invoices i "
+        "ON i.id=a.invoice_id "
         "WHERE a.work_order_id=? OR a.invoice_id=? ORDER BY a.id",
         (job, invoice_id),
     )
@@ -38,6 +41,7 @@ def history(
             **(
                 {
                     "invoice": r.text("number"),
+                    **({"notice": FIXED} if r.optional_text("quote_id") else {}),
                     **balances[r.text("invoice_id")],
                 }
                 if r.optional_text("number")
@@ -76,17 +80,22 @@ class Corrections:
         self.stock = InventoryRepository(store)
 
     def bill(self) -> Row | None:
-        if WorkOrderRepository(self.store).get(self.job).status == "cancelled":
+        orders = WorkOrderRepository(self.store)
+        job = orders.get(self.job)
+        if job.status == "cancelled":
             raise ConflictError("Cancelled job. Use workorder show to check the job code")
         row = self.store.query_one(
             """SELECT i.* FROM invoices i JOIN invoice_lines l
             ON i.id=l.invoice_id WHERE l.work_order_id=? AND i.status!='void'""",
             (self.job,),
         )
+        if row:
+            orders.check_unbilled(job, excluding=row.text("id"))
         if row and row.text("status") == "draft":
+            route = "from-quote" if row.optional_text("quote_id") else "workorder"
             raise ConflictError(
                 f"Draft in the way. Run invoice void {row.text('number')} --reason 'correct "
-                "work', correct the entry and run invoice workorder again"
+                f"work', correct the entry and run invoice {route} again"
             )
         return row
 
@@ -123,7 +132,7 @@ class Corrections:
             )
             after = self.hours.value_cents(self.job)
             tax = 0
-            if bill:
+            if bill and not bill.optional_text("quote_id"):
                 covered, tax = self.labour_terms(bill)
                 if covered:
                     before = after = 0
@@ -201,7 +210,7 @@ class Corrections:
                     "correct-part"
                 )
             unit = tax = 0
-            if bill:
+            if bill and not bill.optional_text("quote_id"):
                 unit, tax = self.part_terms(bill.text("id"), old)
             movement = self.move(old, delta, reason) if delta else None
             return self.post(
@@ -251,19 +260,20 @@ class Corrections:
     def move(self, old: Reservation, delta: int, reason: str) -> str:
         move_id = self.store.ids.new(PART)
         now = format_instant(self.store.clock.now())
-        cost = self.store.count(
-            """SELECT coalesce(cost_cents,(SELECT unit_cost_cents FROM stock_moves
-             WHERE work_order_id=? AND part_id=? AND location_id=? AND kind='issue'
-             ORDER BY recorded_at LIMIT 1)) FROM part_reservations WHERE id=?""",
-            (self.job, old.part_id, old.location_id, old.id),
-        )
+        from fieldmark.domain.stock_cost import fit, share, shelf_cost, take_back
+
+        if delta > 0:
+            value = shelf_cost(self.store, old.part_id, old.location_id, delta, 0)
+            fit(self.store, old.id, delta, value)
+        else:
+            value = -take_back(self.store, old.id, -delta)
         self.store.execute(
             "UPDATE part_reservations SET fitted=? WHERE id=?", (old.quantity + delta, old.id)
         )
         self.store.execute(
             """INSERT INTO stock_moves(id,part_id,location_id,kind,quantity,
-            work_order_id,note,recorded_at,created_at,unit_cost_cents) VALUES
-                (?,?,?,?,?,?,?,?,?,?)""",
+            work_order_id,note,recorded_at,created_at,unit_cost_cents,extended_cents) VALUES
+                (?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 move_id,
                 old.part_id,
@@ -274,7 +284,8 @@ class Corrections:
                 reason,
                 now,
                 now,
-                cost,
+                share(abs(value), abs(delta), 1),
+                -value,
             ),
         )
 
@@ -294,7 +305,8 @@ class Corrections:
                 bill.text("issued_on")
             )
             due = (day + terms).isoformat()
-        amount = change.after - change.before if bill else 0
+        fixed = bill and bill.optional_text("quote_id")
+        amount = change.after - change.before if bill and not fixed else 0
         tax = apply_basis_points(change.after, change.rate) - apply_basis_points(
             change.before, change.rate
         )
@@ -310,6 +322,8 @@ class Corrections:
             "tax_cents": tax,
             "total_cents": amount + tax,
         }
+        if fixed:
+            data["notice"] = FIXED
         self.store.audit("work_order.corrected", "work_order", self.job, data)
         self.store.execute(
             """INSERT INTO corrections(work_order_id,invoice_id,entry_id,kind,

@@ -147,3 +147,67 @@ MIGRATION_25 = Migration(
         "CREATE INDEX refunds_reference ON refunds(reference)",
     ),
 )
+
+
+MIGRATION_26 = Migration(
+    version=26,
+    name="job_income_and_shelf_value",
+    statements=(
+        """UPDATE invoice_lines SET work_order_id=(
+           SELECT q.work_order_id FROM invoices i JOIN quotes q ON q.id=i.quote_id
+           WHERE i.id=invoice_lines.invoice_id)
+           WHERE work_order_id IS NULL AND invoice_id IN
+           (SELECT id FROM invoices WHERE quote_id IS NOT NULL)""",
+        """UPDATE work_orders SET status='invoiced' WHERE status='completed' AND id IN
+           (SELECT q.work_order_id FROM quotes q JOIN invoices i
+            ON q.id=i.quote_id WHERE i.status!='void')""",
+        "ALTER TABLE service_contracts ADD COLUMN cancelled_on TEXT",
+        """UPDATE service_contracts SET cancelled_on=(
+           SELECT migration_day(recorded_at) FROM audit_log
+           WHERE entity_id=service_contracts.id AND action='contract.cancelled'
+           ORDER BY id DESC LIMIT 1) WHERE status='cancelled'
+           AND EXISTS (SELECT 1 FROM audit_log WHERE entity_id=service_contracts.id
+           AND action='contract.active')""",
+        "ALTER TABLE stock_moves ADD COLUMN extended_cents INTEGER",
+        # Older moves retain their original quantity times cost, including rounding.
+        """ALTER TABLE stock_moves ADD COLUMN value_cents INTEGER GENERATED ALWAYS AS
+           (coalesce(extended_cents,quantity*unit_cost_cents)) VIRTUAL""",
+        """CREATE TABLE fitting_costs (
+           id INTEGER PRIMARY KEY,reservation_id TEXT NOT NULL REFERENCES part_reservations(id),
+           units INTEGER NOT NULL CHECK(units>=0),cost INTEGER NOT NULL CHECK(cost>=0))""",
+        """INSERT INTO fitting_costs(reservation_id,units,cost)
+           SELECT id,coalesce(fitted,quantity),
+            coalesce(fitted,quantity)*coalesce(cost_cents,
+               (SELECT m.unit_cost_cents FROM stock_moves m WHERE m.kind='issue'
+                AND m.work_order_id=r.work_order_id AND m.part_id=r.part_id
+                AND m.location_id=r.location_id ORDER BY m.recorded_at LIMIT 1),0)
+           FROM part_reservations r WHERE status='issued'""",
+        """CREATE TABLE receipt_changes(
+           id INTEGER PRIMARY KEY,receipt_id TEXT NOT NULL REFERENCES stock_moves(id),
+           quantity INTEGER NOT NULL CHECK(quantity>=0),cost INTEGER NOT NULL CHECK(cost>=0),
+           delta_units INTEGER NOT NULL,delta_value INTEGER NOT NULL,
+           recorded_at TEXT NOT NULL,reason TEXT NOT NULL)""",
+        "CREATE INDEX receipt_history ON receipt_changes(receipt_id,id)",
+        "CREATE INDEX fitting_history ON fitting_costs(reservation_id,id)",
+        # Preserve each recorded move. A zero-unit residue cannot become part
+        # of the cost of the next delivery, so isolate it on the upgrade day.
+        """CREATE TABLE empty_shelf_residues AS
+           SELECT part_id,location_id,sum(value_cents) AS residue FROM stock_moves
+           GROUP BY part_id,location_id HAVING sum(quantity)=0 AND sum(value_cents)<>0""",
+        """CREATE VIEW stock_ledger AS
+           SELECT id,part_id,location_id,kind,quantity,unit_cost_cents,value_cents,
+              work_order_id,recorded_at,note FROM stock_moves
+           UNION ALL SELECT 'revision_'||r.id,m.part_id,m.location_id,'receipt_change',
+              r.delta_units,r.cost,r.delta_value,NULL,r.recorded_at,r.reason
+           FROM receipt_changes r JOIN stock_moves m ON m.id=r.receipt_id
+           UNION ALL SELECT 'opening_'||s.rowid,s.part_id,s.location_id,'opening_balance',
+              0,0,-s.residue,NULL,v.applied_at,'Residual cost on an empty shelf'
+           FROM empty_shelf_residues s JOIN schema_migrations v ON v.version=26""",
+        """CREATE VIEW current_receipts AS
+           SELECT m.id,m.part_id,m.location_id,m.recorded_at,
+              coalesce(r.quantity,m.quantity) AS units,coalesce(r.cost,m.unit_cost_cents) AS cost
+           FROM stock_moves m LEFT JOIN receipt_changes r ON r.id=(
+               SELECT max(id) FROM receipt_changes WHERE receipt_id=m.id)
+           WHERE m.kind='receipt'""",
+    ),
+)

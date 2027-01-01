@@ -256,7 +256,7 @@ def parts_consumed(store: Store, contract_id: str) -> list[Consumed]:
     """What a contract's jobs have taken off the shelves, most costly first."""
     rows = store.query_all(
         "SELECT p.sku, p.name, sum((-m.quantity)) AS quantity,"
-        " sum((-m.quantity) * m.unit_cost_cents) AS cost"
+        " sum(-m.value_cents) AS cost"
         " FROM stock_moves m"
         " JOIN parts p ON p.id = m.part_id"
         " JOIN work_orders w ON w.id = m.work_order_id"
@@ -317,7 +317,7 @@ def job_cost(store: Store, work_order_id: str) -> JobCost:
         (work_order_id,),
     )
     parts = store.query_one(
-        "SELECT coalesce(sum((-m.quantity) * m.unit_cost_cents), 0) AS cost"
+        "SELECT coalesce(sum(-m.value_cents), 0) AS cost"
         " FROM stock_moves m JOIN parts p ON p.id = m.part_id"
         " WHERE m.work_order_id = ? AND m.kind IN ('issue','return')",
         (work_order_id,),

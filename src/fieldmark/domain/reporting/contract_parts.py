@@ -82,7 +82,7 @@ def contract_parts(store: Store, *, window: Window) -> ContractPartsReport:
         _live(
             "WITH fitted AS ("
             "  SELECT w.contract_id AS contract_id, sum((-m.quantity)) AS units,"
-            "    sum((-m.quantity) * m.unit_cost_cents) AS cost"
+            "    sum(-m.value_cents) AS cost"
             "  FROM stock_moves m"
             "  JOIN parts p ON p.id = m.part_id"
             "  JOIN work_orders w ON w.id = m.work_order_id"

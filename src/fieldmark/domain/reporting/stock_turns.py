@@ -188,7 +188,7 @@ def turns_by_month(store: Store, *, window: Window) -> list[MonthTurns]:
     """
     rows = store.query_all(
         "SELECT m.recorded_at AS recorded_at, (-m.quantity) AS quantity,"
-        " m.unit_cost_cents AS unit_cost_cents"
+        " -m.value_cents AS value_cents"
         " FROM stock_moves m JOIN parts p ON p.id = m.part_id"
         " WHERE m.kind IN ('issue','return') AND m.recorded_at >= ? AND m.recorded_at < ?",
         instants(store, window.start, window.end),
@@ -201,7 +201,7 @@ def turns_by_month(store: Store, *, window: Window) -> list[MonthTurns]:
         counted = gathered.setdefault(issued_on.strftime("%Y-%m"), [0, 0, 0])
         counted[0] += 1
         counted[1] += row.integer("quantity")
-        counted[2] += row.integer("quantity") * row.integer("unit_cost_cents")
+        counted[2] += row.integer("value_cents")
     return [
         MonthTurns(
             month=month,

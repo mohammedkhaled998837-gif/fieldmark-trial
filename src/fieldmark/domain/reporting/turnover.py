@@ -125,10 +125,10 @@ def stock_turnover(store: Store, *, window: Window) -> TurnoverReport:
         sum(CASE WHEN m.kind IN ('issue','return') AND m.recorded_at>=?
                  THEN -m.quantity ELSE 0 END) AS issued,
         sum(CASE WHEN m.kind IN ('issue','return') AND m.recorded_at>=?
-                 THEN -m.quantity*m.unit_cost_cents ELSE 0 END) AS issued_cents,
+                 THEN -m.value_cents ELSE 0 END) AS issued_cents,
         coalesce(sum(m.quantity),0) AS on_hand,
-        coalesce(sum(m.quantity*m.unit_cost_cents),0) AS tied
-        FROM parts p LEFT JOIN stock_moves m ON m.part_id=p.id AND m.recorded_at<?
+        coalesce(sum(m.value_cents),0) AS tied
+        FROM parts p LEFT JOIN stock_ledger m ON m.part_id=p.id AND m.recorded_at<?
         GROUP BY p.id,p.sku,p.name ORDER BY issued_cents DESC,p.sku"""
     parameters = (opens, opens, closes)
     days = (window.end - window.start).days + 1

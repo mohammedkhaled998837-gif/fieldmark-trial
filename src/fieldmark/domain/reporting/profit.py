@@ -140,7 +140,7 @@ def measure_costs(store: Store, scope: Scope) -> Costs:
     )
     parts = store.query_one(
         fill(
-            "SELECT coalesce(sum((-m.quantity) * m.unit_cost_cents), 0) AS cost"
+            "SELECT coalesce(sum(-m.value_cents), 0) AS cost"
             " FROM stock_moves m JOIN parts p ON p.id = m.part_id"
             " JOIN work_orders w ON w.id = m.work_order_id"
             " WHERE m.kind IN ('issue','return') AND {work}{window}",

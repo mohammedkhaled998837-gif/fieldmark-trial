@@ -63,7 +63,7 @@ def part_failures(store: Store, *, window: Window | None = None) -> PartFailureR
          )
          SELECT p.sku,p.name,a.code AS asset_code,a.name AS asset_name,
            count(m.fitted) AS fittings,sum(-m.quantity) AS units,
-           sum(-m.quantity*m.unit_cost_cents) AS cost,
+           sum(-m.value_cents) AS cost,
            min(m.fitted) AS first_fitted,max(m.fitted) AS last_fitted
          FROM usage m JOIN parts p ON p.id=m.part_id
          JOIN work_orders w ON w.id=m.work_order_id JOIN assets a ON a.id=w.asset_id

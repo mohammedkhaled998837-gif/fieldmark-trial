@@ -9,14 +9,14 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 
 from fieldmark.db.rows import Row
 from fieldmark.db.store import Store
 from fieldmark.domain.billing_reads import cash_sql
+from fieldmark.domain.fee_end import fee_balance, shares
 from fieldmark.domain.reporting.cash import months_ago
 from fieldmark.domain.sql import fill
-from fieldmark.money import allocate
 
 
 @dataclass(frozen=True)
@@ -107,16 +107,19 @@ class MonthEarned:
         return self.invoiced_cents - self.earned_cents
 
 
-def _month_slices(first: date, last: date) -> list[tuple[str, int]]:
-    """Every month a day range touches, with how many of its days are inside."""
-    slices: list[tuple[str, int]] = []
-    day = first
-    while day < last:
-        month_end = (day.replace(day=28) + timedelta(days=4)).replace(day=1)
-        edge = min(month_end, last)
-        slices.append((day.strftime("%Y-%m"), (edge - day).days))
-        day = edge
-    return slices
+@dataclass(frozen=True)
+class AdjustedMonth(MonthEarned):
+    """A cancellation credit clears deferred fees without a second loss of income."""
+
+    applied_ahead_cents: int = 0
+
+    @property
+    def net_earned_cents(self) -> int:
+        return super().net_earned_cents + self.applied_ahead_cents
+
+    @property
+    def deferred_cents(self) -> int:
+        return super().deferred_cents - self.applied_ahead_cents
 
 
 def earned_by_month(
@@ -126,6 +129,7 @@ def earned_by_month(
     contract_id: str | None = None,
     until: date | None = None,
     customer_id: str | None = None,
+    applied_ahead: dict[str, int] | None = None,
 ) -> list[MonthEarned]:
     """What each month earned, as against what it billed.
 
@@ -136,21 +140,24 @@ def earned_by_month(
     a month at a time, and the cents are divided so that the parts add back up
     to the line: the last month never carries a rounding penny on its own.
 
-    A credit note is not part of this figure. A credit says the bill was wrong,
-    so it comes off what the month billed; the days of cover it was given for
-    were still served, and the earning for them does not move.
+    Credits on a cancelled fee first clear the unused portion. Reclassify
+    earlier credits in the closing month so the earlier months stay intact.
     """
     if months <= 0:
         raise ValueError("months must be positive")
     rows = store.query_all(
         """SELECT substr(l.issued_on,1,7) AS issued_month, l.amount_cents AS amount,
-           l.covers_from,l.covers_to FROM charge_lines l
+           l.covers_from,l.covers_to,s.cancelled_on FROM charge_lines l
+           LEFT JOIN service_contracts s ON s.id=l.contract_id
            LEFT JOIN work_orders w ON w.id=l.work_order_id
            WHERE (? IS NULL OR l.customer_id=?) AND (? IS NULL OR coalesce(l.contract_id,
            w.contract_id)=?)""",
         (customer_id, customer_id, contract_id, contract_id),
     )
     invoiced, earned = _earnings(rows)
+    offsets = applied_ahead
+    if offsets is None:
+        _, offsets = fee_balance(store, contract_id, customer_id)
     credited_by_month: dict[str, int] = {}
     tax_by_month: dict[str, int] = {}
     for row in store.query_all(
@@ -168,16 +175,29 @@ def earned_by_month(
         lower = months_ago(store, months)
         candidates = {m for m in candidates if lower <= m <= until.isoformat()[:7]}
     wanted = sorted(candidates, reverse=True)[:months]
-    return [
-        MonthEarned(
+    result: list[MonthEarned] = []
+    for month in wanted:
+        base = MonthEarned(
             month=month,
             invoiced_cents=invoiced.get(month, 0),
             earned_cents=earned.get(month, 0),
             credited_cents=credited_by_month.get(month, 0),
             credited_tax_cents=tax_by_month.get(month, 0),
         )
-        for month in wanted
-    ]
+        offset = offsets.get(month, 0)
+        result.append(
+            AdjustedMonth(
+                month,
+                base.invoiced_cents,
+                base.earned_cents,
+                base.credited_cents,
+                base.credited_tax_cents,
+                offset,
+            )
+            if offset
+            else base
+        )
+    return result
 
 
 @dataclass(frozen=True)
@@ -273,10 +293,8 @@ def _earnings(rows: Sequence[Row]) -> tuple[dict[str, int], dict[str, int]]:
         if first is None or last is None or first >= last:
             earned[month] = earned.get(month, 0) + amount
             continue
-        slices = _month_slices(date.fromisoformat(first), date.fromisoformat(last))
-        for (slice_month, _days), share in zip(
-            slices, allocate(abs(amount), [days for _, days in slices]), strict=True
-        ):
+        portions = shares(abs(amount), first, last, row.optional_text("cancelled_on"))
+        for slice_month, share in portions.items():
             # Close past slices in the posting month. Future slices cancel in
             # their own months when a prepaid agreement is withdrawn.
             posted = max(slice_month, month)

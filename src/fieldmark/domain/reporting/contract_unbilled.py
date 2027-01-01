@@ -57,9 +57,9 @@ def contract_unbilled(store: Store, *, as_of: date | None = None) -> UnbilledFee
     today = as_of or local_day(store.clock.now(), store.zone)
     contracts = ContractRepository(store)
     rows = store.query_all(
-        "SELECT c.id AS id, c.code AS code, cu.code AS customer_code"
+        "SELECT c.cancelled_on, c.id AS id, c.code AS code, cu.code AS customer_code"
         " FROM service_contracts c JOIN customers cu ON cu.id = c.customer_id"
-        " WHERE c.status IN ('active', 'suspended','expired')"
+        " WHERE (c.status IN ('active', 'suspended','expired') OR c.cancelled_on IS NOT NULL)"
         " AND c.starts_on <= ? ORDER BY c.code",
         (today.isoformat(),),
     )
@@ -67,6 +67,9 @@ def contract_unbilled(store: Store, *, as_of: date | None = None) -> UnbilledFee
     for row in rows:
         contract = contracts.get(row.text("id"))
         last = min(today, contract.end_date + timedelta(days=1))
+        cancelled = row.optional_text("cancelled_on")
+        if cancelled and cancelled <= today.isoformat():
+            last = min(contract.end_date, date.fromisoformat(cancelled)) + timedelta(days=1)
         if last < contract.start_date:
             continue
         billed = contracts.issued_periods(contract.id, today)

@@ -54,6 +54,7 @@ class Store:
         #: UTC day, which is a day behind for everybody east of London after
         #: midnight.
         self.zone = zone
+        self.previous_version = 0
         connection.create_function(
             "desk_day",
             1,
@@ -76,6 +77,7 @@ class Store:
         connection = db_connection.connect(path, create=create)
         store = cls(connection, clock, actor, zone)
         version = current_version(connection)
+        store.previous_version = version
         if version == 0 and not create:
             connection.close()
             raise EnvironmentFailure(

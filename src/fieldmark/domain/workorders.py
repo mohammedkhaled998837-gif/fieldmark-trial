@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from fieldmark.clock import format_instant, parse_instant, to_utc
+from fieldmark.clock import format_instant, local_day, parse_instant, to_utc
 from fieldmark.db.rows import Row
 from fieldmark.db.store import Store
 from fieldmark.domain.assets import AssetRepository
@@ -192,6 +192,48 @@ class WorkOrderRepository:
                 },
             )
         return self.get(work_order_id)
+
+    def check_unbilled(self, order: WorkOrder, *, excluding: str | None = None) -> None:
+        bills = self._store.query_all(
+            """SELECT DISTINCT i.number FROM invoices i
+            JOIN invoice_lines l ON l.invoice_id=i.id WHERE l.work_order_id=?
+            AND i.status!='void' AND (? IS NULL OR i.id!=?) ORDER BY i.number""",
+            (order.id, excluding, excluding),
+        )
+        if bills:
+            actions = " ".join(
+                f"Use invoice show {row.text('number')} and, if entered in error, "
+                f"invoice void {row.text('number')} --reason TEXT."
+                for row in bills
+            )
+            raise ConflictError(
+                f"Job {order.code} is already on an invoice. {actions} "
+                f"For extra work use workorder follow-up {order.code}."
+            )
+
+    def set_asset(self, job: str, asset: str) -> WorkOrder:
+        """Attach the equipment before either billing route locks the job."""
+        with self._store.transaction():
+            order = self.get(job)
+            self.check_unbilled(order)
+            if order.status == "cancelled":
+                raise ConflictError(f"Cancelled job. Check workorder show {order.code}")
+            equipment = self._assets.for_site(order.site_id, asset)
+            if order.contract_id:
+                day = local_day(order.reported, self._sites.get(order.site_id).timezone)
+                if not self._coverage.coverage_on(order.contract_id, asset, day):
+                    raise ConflictError(
+                        f"Equipment outside cover on {day}. Repeat workorder "
+                        f"set-asset {order.code} --asset with a covered code"
+                    )
+            with self._store.mutate(
+                "work_order.asset_changed",
+                ENTITY,
+                job,
+                {"previous": order.asset_id, "asset_id": equipment.id},
+            ):
+                self._store.execute("UPDATE work_orders SET asset_id=? WHERE id=?", (asset, job))
+            return self.get(job)
 
     def _checked_site(
         self,

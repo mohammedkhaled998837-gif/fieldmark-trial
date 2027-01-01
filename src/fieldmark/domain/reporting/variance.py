@@ -95,12 +95,12 @@ def variance_report(store: Store, *, days: int = 90, until: date | None = None) 
     rows = store.query_all(
         "SELECT p.id AS part_id, p.sku AS sku, p.name AS name, l.code AS location_code,"
         " count(*) AS counts, sum(m.quantity) AS units,"
-        " sum(m.quantity * p.unit_cost_cents) AS cost"
+        " sum(m.value_cents) AS cost"
         " FROM stock_moves m JOIN parts p ON p.id = m.part_id"
         " JOIN stock_locations l ON l.id = m.location_id"
         " WHERE m.kind = 'adjustment' AND m.recorded_at >= ? AND m.recorded_at < ?"
         " GROUP BY p.id, p.sku, p.name, l.code"
-        " ORDER BY abs(sum(m.quantity * p.unit_cost_cents)) DESC, p.sku",
+        " ORDER BY abs(sum(m.value_cents)) DESC, p.sku",
         (f"{start.isoformat()}T00:00:00", f"{(end + timedelta(days=1)).isoformat()}T00:00:00"),
     )
     return VarianceReport(
@@ -183,11 +183,11 @@ def variance_by_reason(
     start, end = bounds(store, days=days, until=until)
     rows = store.query_all(
         "SELECT coalesce(m.note, '') AS reason, count(*) AS counts,"
-        " sum(m.quantity) AS units, sum(m.quantity * p.unit_cost_cents) AS cost"
+        " sum(m.quantity) AS units, sum(m.value_cents) AS cost"
         " FROM stock_moves m JOIN parts p ON p.id = m.part_id"
         " WHERE m.kind = 'adjustment' AND m.recorded_at >= ? AND m.recorded_at < ?"
         " GROUP BY coalesce(m.note, '')"
-        " ORDER BY abs(sum(m.quantity * p.unit_cost_cents)) DESC, reason",
+        " ORDER BY abs(sum(m.value_cents)) DESC, reason",
         (f"{start.isoformat()}T00:00:00", f"{(end + timedelta(days=1)).isoformat()}T00:00:00"),
     )
     return [
@@ -224,7 +224,7 @@ def variance_by_month(
     start, end = bounds(store, days=days, until=until)
     rows = store.query_all(
         "SELECT substr(desk_day(m.recorded_at), 1, 7) AS month, count(*) AS counts,"
-        " sum(m.quantity) AS units, sum(m.quantity * p.unit_cost_cents) AS cost"
+        " sum(m.quantity) AS units, sum(m.value_cents) AS cost"
         " FROM stock_moves m JOIN parts p ON p.id = m.part_id"
         " WHERE m.kind = 'adjustment' AND m.recorded_at >= ? AND m.recorded_at < ?"
         " GROUP BY month ORDER BY month",

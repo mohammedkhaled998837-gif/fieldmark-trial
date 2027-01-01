@@ -124,7 +124,53 @@ reduces today's receipts by 100.00. Earlier statements keep the receipt.
 Use the same command with a refund entry ID for a mistaken refund.
 When money actually goes back to the customer, record an `invoice refund`.
 A corrected receipt can reuse the reference on or after the reversal day.
-Use `--separate` only for a genuinely different transaction.
+If a bank transfer pays two bills, record each share on its own bill.
+Repeat the bank reference and add `--separate` on the second bill. Two
+credits on one bill with the same day, gross amount and reason also need
+`--separate` on the second, even with different note numbers.
+
+## One job, one bill
+
+Choose `invoice from-quote` for the agreed price or `invoice workorder` for
+actual hours and parts. A draft reserves both routes. Use `invoice void`
+to withdraw it before switching routes. After issue, correcting entries
+on a quoted job changes stock and job costs while the agreed price stays
+fixed. Open extra work with `fieldmark workorder follow-up QJ --code EXTRA`.
+
+A contract covers named equipment. A job opened with only the contract
+carries the full charge. Check the warning at opening, completion and in
+`report unbilled`. Before billing, use
+`fieldmark workorder set-asset QJ --asset CH-01` to attach the right machine.
+
+## What leaves the shelf
+
+Fieldmark uses moving average cost for each part at each location.
+For example, 21 fans at 20.00 and ten at 30.00 cost 720.00. Fitting 28
+takes 650.32, leaving three worth 69.68. The last issue takes every
+remaining cent. Transfers carry that same value. A corrected fitting
+returns the latest units first at their issue cost. A stock count uses
+the current average, or catalogue cost for a gain on an empty shelf.
+
+Use `fieldmark stock receipts --part FAN --location WH` to find a receipt.
+Replace ENTRY in `fieldmark stock correct-receipt ENTRY --cost 30 --reason "delivery note"`.
+Give the corrected total with `--quantity` if needed. Only the difference
+posts today. A correction cannot leave a negative balance, remove promised
+stock or leave money on an empty shelf. Purchase orders keep their original
+terms. On upgrade, `fieldmark init` keeps the recorded values of past moves.
+If an old empty shelf still carries money, the upgrade lists that residue
+separately in `report stock-moves` as `opening_balance` on the upgrade day.
+The next delivery starts at its own cost.
+
+## Ending cover early
+
+Read the bill numbers and amounts printed by `contract cancel`. Void a
+draft extending past the final day, then draft just the days served.
+For a sent bill, use the suggested gross credit after checking the number
+and amount. A paid year of 1,200.00 covering April 2027 through March 2028
+ends on 30 June after 91 of 366 days. That earns 298.36. The remaining
+901.64 before tax stays in `report earned` as money ahead until credited.
+A credit releases excess cash for refund. Use `invoice refund` when it
+actually goes back.
 
 ## Commands
 
@@ -140,10 +186,10 @@ Use `--separate` only for a genuinely different transaction.
 | `site add` / `list` / `show` / `set-window` | Manage serviced locations. |
 | `asset add` / `list` / `show` / `meter` / `status` / `history` | Manage equipment, and read what has been done to one machine. |
 | `contract add` / `cover` / `sla-set` / `activate` / `suspend` / `resume` / `renew` / `expire` / `cancel` / `periods` | Manage the agreements that pay for the work. |
-| `workorder open` / `schedule` / `start` / `hold` / `resume` / `complete` / `reopen` / `follow-up` / `cancel` / `hours` / `value` | Manage the jobs attended at sites. |
+| `workorder open` / `set-asset` / `schedule` / `start` / `hold` / `resume` / `complete` / `reopen` / `follow-up` / `cancel` / `hours` / `value` | Manage the jobs attended at sites. |
 | `plan cadence` / `generate` / `calendar` | Plan the preventive visits a contract promises. |
 | `technician add` / `skill` / `unskill` / `certify` / `cost-rate` / `status` | Manage the people who do the work. |
-| `stock add-part` / `add-location` / `receive` / `issue` / `transfer` / `reserve` / `adjust` / `count` / `reorder` / `valuation` | Manage parts, shelves and moves. |
+| `stock add-part` / `add-location` / `receive` / `receipts` / `correct-receipt` / `issue` / `transfer` / `reserve` / `adjust` / `count` / `reorder` / `valuation` | Manage parts, shelves and moves. |
 | `purchase add-supplier` / `raise` / `send` / `receive` / `cancel` / `suggest` | Buy parts: suppliers, orders, and what arrives. |
 | `quote raise` / `send` / `accept` / `decline` | Quote work, and turn a yes into a job. |
 | `invoice workorder` / `contract` / `from-quote` / `issue` / `pay` / `refund` / `reverse` / `credit` / `reverse-credit` / `void` / `outstanding` | Raise invoices and record what is paid. |

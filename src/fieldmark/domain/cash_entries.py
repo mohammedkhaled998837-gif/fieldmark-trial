@@ -46,6 +46,11 @@ def check_duplicate(
             f"Matching {kind} on "
             + ", ".join(conflicts)
             + f". Repeat invoice {command} {invoice.number} with --separate for a distinct {kind}."
+            + (
+                " Use --separate on the second bill when one bank transfer pays two bills."
+                if command == "pay"
+                else ""
+            )
         )
 
 

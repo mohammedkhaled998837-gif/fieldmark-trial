@@ -7,6 +7,7 @@ from dataclasses import asdict
 import click
 
 from fieldmark.cli.context import CliContext
+from fieldmark.cli.desk_text import warn_cover
 from fieldmark.cli.options import customer_option, parse_moment, site_option
 from fieldmark.cli.output import emit_record, emit_table, render_record, render_table
 from fieldmark.cli.resolve import asset as resolve_asset
@@ -70,8 +71,23 @@ def open_job(
         contract_id=contract_id,
         reported_at=parse_moment(reported) if reported else None,
     )
+    warn_cover(store, created.code)
     sentence = f"opened {created.code} ({created.id}) as {created.status}"
     emit_record(context, data=asdict(created), sentence=sentence)
+    return 0
+
+
+@group.command("set-asset")
+@click.argument("reference")
+@click.option("--asset", required=True, help="Equipment code at this site.")
+@click.pass_obj
+def set_asset(context: CliContext, reference: str, asset: str) -> int:
+    """Attach or correct a job's equipment before billing."""
+    store = context.store(write=True)
+    job = resolve_workorder(store, reference)
+    equipment = resolve_asset(store, job.site_id, asset)
+    updated = WorkOrderRepository(store).set_asset(job.id, equipment.id)
+    emit_record(context, data=asdict(updated), sentence=f"{job.code} now covers {equipment.code}")
     return 0
 
 

@@ -159,8 +159,12 @@ def show_earned(
     store = context.store()
     owner = resolve_customer(store, customer).id if customer else None
     one = _contract_id(store, owner, contract)
+    from fieldmark.domain.fee_end import fee_balance
+
+    ahead, offsets = fee_balance(store, one, owner)
     rows = earned_by_month(
         store,
+        applied_ahead=offsets,
         months=months,
         contract_id=one,
         customer_id=owner,
@@ -195,15 +199,27 @@ def show_earned(
             "credited_cents": sum(row.credited_cents for row in rows),
             "credited_tax_cents": sum(row.credited_tax_cents for row in rows),
             "net_earned_cents": sum(row.net_earned_cents for row in rows),
+            **({"ahead_cents": sum(ahead.values())} if ahead else {}),
             "deferred_cents": sum(row.deferred_cents for row in rows),
         },
     )
     if not context.json_output:
-        click.echo(
-            "a credit note comes off the earning in the month it was issued,"
-            " whichever month the invoice it corrects belongs to"
-        )
+        _earned_note(ahead)
     return 0
+
+
+def _earned_note(ahead: dict[str, int]) -> None:
+    if ahead:
+        for number, value in ahead.items():
+            click.echo(
+                f"{number} money ahead after cancellation {format_money(value)} "
+                "before tax. Credits clear this first."
+            )
+        return
+    click.echo(
+        "a credit note comes off the earning in the month it was issued,"
+        " whichever month the invoice it corrects belongs to"
+    )
 
 
 @group.command("cash")

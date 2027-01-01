@@ -63,15 +63,21 @@ class ContractLifecycle:
                 today = local_day(self._store.clock.now(), self._zone_of(contract))
                 unbilled = self._unbilled_until(contract, today)
                 if unbilled is not None:
-                    # A cancelled term cannot be billed afterwards, so the fee for
-                    # the periods it has already served would be lost: the customer
-                    # was covered and the book would never ask them for it.
                     raise ConflictError(
-                        "the contract has served a period that is not billed yet",
+                        "the contract has served a period that is not billed yet. "
+                        f"Use report contract-unbilled and invoice contract {contract.code} "
+                        f"from {unbilled} before contract cancel",
                         id=contract_id,
                         unbilled_from=unbilled.isoformat(),
                     )
-            return self._transition(contract_id, "cancelled", reason=reason)
+            updated = self._transition(contract_id, "cancelled", reason=reason)
+            if contract.status != "draft":
+                last = local_day(self._store.clock.now(), self._zone_of(contract))
+                self._store.execute(
+                    "UPDATE service_contracts SET cancelled_on=? WHERE id=?",
+                    (last.isoformat(), contract_id),
+                )
+            return updated
 
     def _unbilled_until(self, contract: Contract, today: date) -> date | None:
         """The first day of a period the contract served and no bill covers."""

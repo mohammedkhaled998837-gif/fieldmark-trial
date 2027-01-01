@@ -71,7 +71,7 @@ def _issues(store: Store, window: Window | None) -> list[_Issue]:
     """Every part issued to a job in the window, with what it cost there."""
     rows = store.query_all(
         "SELECT p.sku AS sku, p.name AS name, m.work_order_id AS work_order_id,"
-        " sum((-m.quantity)) AS issued, sum((-m.quantity) * m.unit_cost_cents) AS cost"
+        " sum((-m.quantity)) AS issued, sum(-m.value_cents) AS cost"
         " FROM stock_moves m JOIN parts p ON p.id = m.part_id"
         " WHERE m.kind IN ('issue','return') AND m.work_order_id IS NOT NULL"
         " AND (? IS NULL OR (m.recorded_at >= ? AND m.recorded_at < ?))"

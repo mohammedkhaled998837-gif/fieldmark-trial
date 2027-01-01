@@ -64,6 +64,7 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
 
     def _bill_job(self, work_order_id: str, number: str, tax_rate_bp: int) -> Invoice:
         order = self._orders.get(work_order_id)
+        self._orders.check_unbilled(order)
         if order.status != "completed":
             raise ConflictError(
                 "only a completed job can be billed. "
@@ -202,6 +203,10 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
 
     def invoice_quote(self, quote_id: str, *, number: str, tax_rate_bp: int = 0) -> Invoice:
         """Bill an accepted quote at the prices it was quoted at."""
+        with self._store.transaction():
+            return self._bill_quote(quote_id, number, tax_rate_bp)
+
+    def _bill_quote(self, quote_id: str, number: str, tax_rate_bp: int) -> Invoice:
         from fieldmark.domain.quotes import Quotes
 
         quotes = Quotes(self._store)
@@ -210,6 +215,9 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
             raise ConflictError(
                 "only an accepted quote can be billed", id=quote_id, status=quote.status
             )
+        order = self._orders.get(quote.work_order_id) if quote.work_order_id else None
+        if order:
+            self._orders.check_unbilled(order)
         already = self._store.query_one(
             fill(
                 "SELECT number FROM invoices i WHERE i.quote_id = ? AND {not_void}",
@@ -237,9 +245,16 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
         ]
         if not lines:
             raise ConflictError("a quote with no lines has nothing to bill", id=quote_id)
-        return self._draft(
+        invoice = self._draft(
             number=number, customer_id=quote.customer_id, lines=lines, quote_id=quote_id
         )
+        self._store.execute(
+            "UPDATE invoice_lines SET work_order_id=? WHERE invoice_id=?",
+            (quote.work_order_id, invoice.id),
+        )
+        if order and order.status == "completed":
+            WorkOrderLifecycle(self._store).mark_invoiced(order.id)
+        return invoice
 
     def _draft(
         self,
@@ -332,6 +347,19 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
                     id=invoice_id,
                     status=invoice.status,
                 )
+            from fieldmark.domain.fee_end import excess_fees
+
+            fees = excess_fees(self._store, invoice=invoice_id)
+            if fees:
+                raise ConflictError(" ".join(fee.action for fee in fees.values()))
+            # Files predating the shared job link can contain both drafts.
+            for linked in self._store.query_all(
+                "SELECT DISTINCT work_order_id FROM invoice_lines WHERE invoice_id=? "
+                "AND work_order_id IS NOT NULL",
+                (invoice_id,),
+            ):
+                order = self._orders.get(linked.text("work_order_id"))
+                self._orders.check_unbilled(order, excluding=invoice_id)
             self._check_reissue(invoice_id, day)
             self._check_completion(invoice, day)
             if not self.lines(invoice_id):
@@ -428,7 +456,10 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
             )
             for row in self._store.query_all(
                 "SELECT DISTINCT work_order_id FROM invoice_lines WHERE invoice_id=? AND "
-                "work_order_id IS NOT NULL",
+                "work_order_id IN (SELECT id FROM work_orders WHERE status='invoiced') "
+                "AND NOT EXISTS (SELECT 1 FROM invoice_lines l JOIN invoices i "
+                "ON i.id=l.invoice_id WHERE l.work_order_id=invoice_lines.work_order_id "
+                "AND i.status!='void')",
                 (invoice_id,),
             ):
                 job = row.text("work_order_id")
@@ -450,6 +481,7 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
         amount_cents: int,
         reason: str,
         issued_on: str | None = None,
+        separate: bool = False,
     ) -> CreditNote:
         """Take money off an invoice, without pretending it was never billed.
 
@@ -464,6 +496,7 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
             amount_cents=amount_cents,
             reason=reason,
             issued_on=issued_on,
+            separate=separate,
         )
         status = status_for_balance(
             self.adjusted_total(invoice.id), self.outstanding_cents(invoice_id)

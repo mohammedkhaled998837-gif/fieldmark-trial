@@ -44,9 +44,7 @@ class InventoryReads:
         bought last year is worth what it cost then, whatever the supplier
         charges now.
         """
-        return self._store.count(
-            "SELECT coalesce(sum(quantity * unit_cost_cents), 0) FROM stock_moves"
-        )
+        return self._store.count("SELECT coalesce(sum(value_cents), 0) FROM stock_ledger")
 
     def set_supplier(self, part_id: str, *, supplier_id: str | None) -> Part:
         """Record who this part is usually bought from."""
@@ -64,7 +62,7 @@ class InventoryReads:
         """Parts whose total stock has fallen to their reorder point."""
         rows = self._store.query_all(
             "SELECT p.*, coalesce(sum(m.quantity), 0) AS on_hand FROM parts p"
-            " LEFT JOIN stock_moves m ON m.part_id = p.id WHERE p.active = 1"
+            " LEFT JOIN stock_ledger m ON m.part_id = p.id WHERE p.active = 1"
             " GROUP BY p.id HAVING on_hand <= p.reorder_point ORDER BY p.sku"
         )
         return [(Part.from_row(row), row.integer("on_hand")) for row in rows]

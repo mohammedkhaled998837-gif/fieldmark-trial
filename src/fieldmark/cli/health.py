@@ -24,6 +24,17 @@ def init(context: CliContext) -> int:
         "created": not existed,
         "schema_version": version,
     }
+    if 0 < store.previous_version < 26:
+        notice = "Existing shelf values retained. New issues use moving average per location."
+        if store.count("SELECT count(*) FROM empty_shelf_residues"):
+            from fieldmark.money import format_money
+
+            residue = store.count("SELECT sum(residue) FROM empty_shelf_residues")
+            notice += f" Separated {format_money(residue)} on empty shelves at upgrade. "
+            notice += "Use report stock-moves to check the opening balance."
+        payload["stock"] = notice
+        if not context.json_output:
+            click.echo(notice)
     if context.json_output:
         emit_json({"ok": True, "data": payload})
     else:

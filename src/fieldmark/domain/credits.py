@@ -133,6 +133,7 @@ class CreditNotes:
         amount_cents: int,
         reason: str,
         issued_on: str | None = None,
+        separate: bool = False,
     ) -> CreditNote:
         """Write a credit note, refusing one larger than what is still owed.
 
@@ -153,6 +154,17 @@ class CreditNotes:
             invoice = self._creditable(invoice_id, issued_on, amount)
             reads = InvoiceReads(self._store)
             day = event_day(issued_on, field="issued_on", today=self._store.today())
+            duplicate = self._store.query_one(
+                """SELECT number FROM credit_notes WHERE invoice_id=?
+              AND issued_on=? AND amount_cents=? AND reason=? AND reversed_at IS NULL LIMIT 1""",
+                (invoice_id, day, amount, clean_reason),
+            )
+            if duplicate and not separate:
+                raise ConflictError(
+                    f"Credit {duplicate.text('number')} already recorded for "
+                    f"{invoice.number} on {day}. Repeat invoice credit {invoice.number} "
+                    "with --separate for a distinct credit."
+                )
             outstanding = credit_room(self._store, invoice_id, day)
             # The tax the note takes back follows the bill's own mix, worked out
             # here from the bill: a caller that passed its own figure could hand

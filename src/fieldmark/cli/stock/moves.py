@@ -230,3 +230,68 @@ def count(
         sentence=sentence,
     )
     return 0
+
+
+@group.command("receipts")
+@click.option("--part", required=True)
+@click.option("--location", required=True)
+@click.pass_obj
+def receipts(context: CliContext, part: str, location: str) -> int:
+    """List receipts with their latest quantity and cost."""
+    from fieldmark.cli.output import emit_collection
+    from fieldmark.money import format_money
+
+    store = context.store()
+    sku = resolve_part(store, part)
+    place = resolve_location(store, location)
+    rows = store.query_all(
+        """SELECT id,desk_day(recorded_at) AS day,units,cost
+          FROM current_receipts WHERE part_id=? AND location_id=? ORDER BY recorded_at,id""",
+        (sku.id, place.id),
+    )
+    emit_collection(
+        context,
+        records=[
+            {
+                "id": row.text("id"),
+                "day": row.text("day"),
+                "quantity": row.integer("units"),
+                "cost_cents": row.integer("cost"),
+            }
+            for row in rows
+        ],
+        headers=("RECEIPT", "DAY", "QUANTITY", "UNIT COST"),
+        rows=[
+            (r.text("id"), r.text("day"), str(r.integer("units")), format_money(r.integer("cost")))
+            for r in rows
+        ],
+        empty="no receipts here",
+    )
+    return 0
+
+
+@group.command("correct-receipt")
+@click.argument("entry")
+@click.option("--quantity", type=click.IntRange(min=0))
+@click.option("--cost")
+@click.option("--reason", required=True)
+@click.pass_obj
+def correct_receipt(
+    context: CliContext, entry: str, quantity: int | None, cost: str | None, reason: str
+) -> int:
+    """Correct a receipt's quantity or unit cost on today's shelf."""
+    from fieldmark.money import format_money
+
+    store = context.store(write=True)
+    delta = InventoryRepository(store).correct_receipt(
+        entry,
+        quantity=quantity,
+        cost=parse_cents(cost, field="cost") if cost is not None else None,
+        reason=reason,
+    )
+    emit_record(
+        context,
+        data={"id": entry, "change_cents": delta, "day": store.today().isoformat()},
+        sentence=f"{store.today()} receipt {entry} changed shelf value by {format_money(delta)}",
+    )
+    return 0

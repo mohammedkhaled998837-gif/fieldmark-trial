@@ -5,6 +5,7 @@ from __future__ import annotations
 import click
 
 from fieldmark.cli.context import CliContext
+from fieldmark.cli.desk_text import warn_cover
 from fieldmark.cli.output import emit_report
 from fieldmark.cli.report import group
 from fieldmark.cli.report.helpers import parse_day, window_options
@@ -45,6 +46,8 @@ def show_unbilled(
     store = context.store()
     span = window(store, days=days, until=parse_day(until) if until else None)
     report = unbilled_jobs(store, window=span)
+    for job in report.rows:
+        warn_cover(store, job.code)
     if by_customer:
         _unbilled_by_customer(context, report)
         return 0

@@ -18,6 +18,7 @@ from fieldmark.domain.inventory_types import (
     ENTITY,
     Reservation,
 )
+from fieldmark.domain.stock_cost import fit, share, shelf_cost
 from fieldmark.domain.validation import check_integer
 from fieldmark.errors import ConflictError
 from fieldmark.ids import PART
@@ -143,13 +144,21 @@ class InventoryReservations(InventoryReads):
             "stock.issued", ENTITY, reservation_id, {"quantity": reservation.quantity}
         ):
             part = self.get(reservation.part_id)
+            value = shelf_cost(
+                self._store,
+                part.id,
+                reservation.location_id,
+                reservation.quantity,
+                part.unit_cost_cents,
+            )
+            fit(self._store, reservation.id, reservation.quantity, value)
             self._store.execute(
                 "UPDATE part_reservations SET status = 'issued', resolved_at = "
                 "?,sale_cents=?,cost_cents=? WHERE id = ?",
                 (
                     format_instant(self._store.clock.now()),
                     part.sell_price_cents,
-                    part.unit_cost_cents,
+                    share(value, reservation.quantity, 1),
                     reservation_id,
                 ),
             )

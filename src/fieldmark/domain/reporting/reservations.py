@@ -62,10 +62,12 @@ def held_stock(store: Store, *, as_of: date | None = None) -> HeldReport:
     short, and only a release puts the part back.
     """
     today = as_of or local_day(store.clock.now(), store.zone)
+    from fieldmark.domain.stock_cost import shelf_cost
+
     rows = store.query_all(
         "SELECT p.sku AS sku, p.name AS name, w.code AS work_order_code,"
         " w.status AS job_state, desk_day(r.created_at) AS held_since,"
-        " r.quantity AS quantity, (r.quantity * p.unit_cost_cents) AS cost"
+        " r.quantity AS quantity,r.part_id,r.location_id,p.unit_cost_cents AS cost"
         " FROM part_reservations r JOIN parts p ON p.id = r.part_id"
         " JOIN work_orders w ON w.id = r.work_order_id"
         " WHERE r.status = 'held' ORDER BY r.created_at, p.sku"
@@ -79,7 +81,13 @@ def held_stock(store: Store, *, as_of: date | None = None) -> HeldReport:
             held_since=row.text("held_since"),
             days_held=max(0, (today - date.fromisoformat(row.text("held_since"))).days),
             quantity=row.integer("quantity"),
-            cost_cents=row.integer("cost"),
+            cost_cents=shelf_cost(
+                store,
+                row.text("part_id"),
+                row.text("location_id"),
+                row.integer("quantity"),
+                row.integer("cost"),
+            ),
         )
         for row in rows
     ]

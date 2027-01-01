@@ -259,7 +259,7 @@ RULES: tuple[tuple[str, str], ...] = (
         "part below its reorder point with no supplier",
         "SELECT p.sku AS reference, p.name AS detail FROM parts p"
         " WHERE p.active = 1 AND p.supplier_id IS NULL AND p.reorder_point > 0"
-        " AND coalesce((SELECT sum(m.quantity) FROM stock_moves m WHERE m.part_id = p.id), 0)"
+        " AND coalesce((SELECT sum(m.quantity) FROM stock_ledger m WHERE m.part_id = p.id), 0)"
         " <= p.reorder_point"
         " ORDER BY p.sku",
     ),
