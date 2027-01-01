@@ -5,7 +5,9 @@ from datetime import date, timedelta
 
 from fieldmark.db.rows import Row
 from fieldmark.db.store import Store
-from fieldmark.domain.contract_terms import prorate
+from fieldmark.domain.contract_terms import prorate, uncovered
+from fieldmark.domain.contracts import Contract, ContractRepository
+from fieldmark.domain.customers import CustomerRepository
 from fieldmark.money import allocate, format_cents, format_money
 
 
@@ -116,6 +118,37 @@ def excess_fees(
         previous = found[key].ahead_cents if key in found else 0
         found[key] = _notice(row, previous + amount - sum(earned.values()))
     return found
+
+
+def last_day_served(store: Store, contract: Contract) -> date | None:
+    """The day a cancellation took effect, when there was one."""
+    row = store.query_one("SELECT cancelled_on FROM service_contracts WHERE id=?", (contract.id,))
+    day = row.optional_text("cancelled_on") if row else None
+    return date.fromisoformat(day) if day else None
+
+
+def unbilled_days(
+    store: Store, contract: Contract, first: date | None = None, last: date | None = None
+) -> list[tuple[date, date]]:
+    """Days a cancelled contract served that no standing bill covers, both ends included."""
+    stopped = last_day_served(store, contract)
+    if not stopped or not contract.price_cents:
+        return []
+    start = max(contract.start_date, first or contract.start_date)
+    stop = min(contract.end_date, stopped, last or contract.end_date)
+    billed = ContractRepository(store).billed_periods(contract.id)
+    day = timedelta(days=1)
+    return [(left, right - day) for left, right in uncovered(start, stop + day, billed)]
+
+
+def unbilled_notices(store: Store, contract: Contract) -> list[str]:
+    """What cancelling leaves to bill, with the command that bills it."""
+    customer = CustomerRepository(store).get(contract.customer_id).code
+    return [
+        f"Served and not billed {first} to {last}. Use invoice contract {contract.code} "
+        f"--customer {customer} --from {first} --to {last} --number NUMBER"
+        for first, last in unbilled_days(store, contract)
+    ]
 
 
 def fee_balance(

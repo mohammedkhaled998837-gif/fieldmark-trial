@@ -17,6 +17,7 @@ from fieldmark.db.store import Store
 from fieldmark.domain.contract_terms import uncovered
 from fieldmark.domain.contracts import ContractRepository
 from fieldmark.domain.customers import CustomerRepository
+from fieldmark.domain.fee_end import last_day_served
 from fieldmark.domain.terms import in_force
 
 
@@ -72,7 +73,7 @@ def gaps_by_customer(report: GapReport) -> list[CustomerGaps]:
 
 @dataclass(frozen=True)
 class GapReport:
-    """Every active contract, the one with the most unbilled periods first."""
+    """Active contracts and cancelled ones not fully billed, the most unbilled periods first."""
 
     as_of: str
     rows: list[BillingGap] = field(default_factory=list)
@@ -90,7 +91,12 @@ def billing_gaps(store: Store, *, as_of: date | None = None) -> GapReport:
     codes = {account.id: account.code for account in CustomerRepository(store).list_all()}
     gaps = []
     for contract in contracts.list_all():
-        if not in_force(
+        if contract.start_date > today:
+            continue
+        stopped = last_day_served(store, contract)
+        until = min(stopped or today, today)
+        ended = stopped is not None and stopped <= today
+        if not ended and not in_force(
             store,
             contract.id,
             min(contract.end_date, today),
@@ -99,21 +105,21 @@ def billing_gaps(store: Store, *, as_of: date | None = None) -> GapReport:
             end=contract.ends_on,
         ):
             continue
-        if contract.start_date > today:
-            continue
         due = contracts.billing_periods(
-            contract.id, first=contract.starts_on, last=today.isoformat()
+            contract.id, first=contract.starts_on, last=until.isoformat()
         )
         billed = contracts.issued_periods(contract.id, today)
         missing = []
         for start, finish in due:
             slices = uncovered(
                 start,
-                min(finish, today + timedelta(days=1), contract.end_date + timedelta(days=1)),
+                min(finish, until + timedelta(days=1), contract.end_date + timedelta(days=1)),
                 billed,
             )
             if slices:
                 missing.append(slices[0][0].isoformat())
+        if ended and not missing:
+            continue
         gaps.append(
             BillingGap(
                 code=contract.code,

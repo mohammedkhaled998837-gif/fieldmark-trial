@@ -82,3 +82,20 @@ def warn_cover(store: Store, code: str) -> None:
             f"Use workorder set-asset {code} --asset CODE before billing.",
             err=True,
         )
+
+
+def warn_quote(store: Store, job: str, number: str) -> None:
+    """Hours and parts were billed although the customer accepted a price."""
+    import click
+
+    from fieldmark.domain.quotes import Quotes
+
+    for quote in Quotes(store).listing(status="accepted"):
+        if quote.work_order_id == job:
+            click.echo(
+                f"The customer accepted {format_money(Quotes(store).total_cents(quote.id))} before "
+                f"tax on quote {quote.number}. {number} bills hours and parts instead. For the "
+                f"agreed price use invoice void {number} --reason TEXT then "
+                f"invoice from-quote {quote.number} --number NEW-{number}",
+                err=True,
+            )

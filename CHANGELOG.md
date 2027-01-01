@@ -13,6 +13,8 @@
 - Jobs missing the machine their contract covers warn the desk before billing.
 - Moving average follows stock through issues, returns, counts and transfers. Existing stock keeps its recorded value on upgrade.
 - Cancelling cover names bills running past the last day. Replace those drafts before issue. Unearned fees stay visible until credited.
+- Cancelling a contract names the served days nobody billed. The monthly run drafts them and `report gaps` lists them.
+- Billing a quoted job by the hour names the accepted price and the command that bills it. `report unbilled` shows that price.
 - Contract gaps stop at the requested day. Draft fees remain unbilled.
 - Matching credits need `--separate`. The payment warning explains how to split a bank transfer.
 - Imports read a file that Excel saved as "CSV UTF-8".

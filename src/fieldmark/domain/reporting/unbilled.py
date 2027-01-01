@@ -87,12 +87,19 @@ def unbilled_jobs(store: Store, *, window: Window) -> UnbilledReport:
     """Jobs closed in the window that no live invoice has billed for.
 
     The work is done and the customer has had it; the only thing missing is the
-    bill. A standing bill still counts after a credit.
+    bill. A standing bill still counts after a credit. A quoted job is worth the
+    price the customer accepted.
     """
     from fieldmark.domain.customers import CustomerRepository
     from fieldmark.domain.inventory_types import CLOSED_WORK_ORDERS
+    from fieldmark.domain.quotes import Quotes
     from fieldmark.domain.workorders import WorkOrderRepository
 
+    quotes = Quotes(store)
+    agreed = {
+        quote.work_order_id: [(line.kind, line.amount_cents) for line in quotes.lines(quote.id)]
+        for quote in quotes.listing(status="accepted")
+    }
     customers = {account.id: account.code for account in CustomerRepository(store).list_all()}
     rows = []
     for order in WorkOrderRepository(store).list_all():
@@ -108,14 +115,17 @@ def unbilled_jobs(store: Store, *, window: Window) -> UnbilledReport:
             (order.id, window.until, window.until),
         ):
             continue
-        lines, _ = BillingService(store).job_lines(order)
+        worth = agreed.get(order.id)
+        if worth is None:
+            lines, _ = BillingService(store).job_lines(order)
+            worth = [(line[0], line[4]) for line in lines]
         rows.append(
             UnbilledJob(
                 code=order.code,
                 customer_code=customers.get(order.customer_id, order.customer_id),
                 closed_on=closed_on,
-                labour_value_cents=sum(line[4] for line in lines if line[0] == "labour"),
-                parts_cost_cents=sum(line[4] for line in lines if line[0] == "parts"),
+                labour_value_cents=sum(cents for kind, cents in worth if kind == "labour"),
+                parts_cost_cents=sum(cents for kind, cents in worth if kind == "parts"),
             )
         )
     rows.sort(key=lambda row: (row.closed_on, row.code))

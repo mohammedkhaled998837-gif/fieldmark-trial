@@ -7,7 +7,7 @@ from dataclasses import asdict
 import click
 
 from fieldmark.cli.context import CliContext
-from fieldmark.cli.desk_text import change_text, warn_cover
+from fieldmark.cli.desk_text import change_text, warn_cover, warn_quote
 from fieldmark.cli.options import customer_option
 from fieldmark.cli.output import emit_record, emit_table, render_table
 from fieldmark.cli.resolve import contract as resolve_contract
@@ -42,6 +42,7 @@ def from_work_order(context: CliContext, reference: str, number: str, tax_rate: 
     )
     sentence = f"drafted {invoice.number} for {format_money(invoice.total_cents)}"
     emit_record(context, data=asdict(invoice), sentence=sentence)
+    warn_quote(store, job.id, invoice.number)
     return 0
 
 

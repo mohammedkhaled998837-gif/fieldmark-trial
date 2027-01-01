@@ -19,7 +19,7 @@ def test_quote_and_job_share_a_bill(desk, monkeypatch):
     part = desk("stock reserve --work-order QJ --part FAN --location WH --quantity 1")["data"]["id"]
     desk(f"stock issue {part}")
     desk("workorder complete QJ --note done")
-    assert desk("report unbilled")["totals"]["at_stake_cents"] == 24000
+    assert desk("report unbilled")["totals"]["at_stake_cents"] == 20000
     quote = "invoice from-quote Q1 --number "
     work = "invoice workorder QJ --number "
     desk(quote + "F1")
@@ -379,3 +379,50 @@ def test_year_movements_leave_january_as_sent(desk, monkeypatch, tmp_path):
     notice = desk("contract cancel PM --customer AA --reason closed")["data"]["fees"][0]
     desk(notice["action"].split("Use ")[1].split(" (")[0])
     assert before == january(desk, tmp_path)
+
+
+def test_days_served_before_a_cancellation_reach_a_bill(desk, monkeypatch):
+    """620.00 a month, cancelled on the 12th: twelve days are owed, whoever asks first."""
+    contract(desk, "CB", price=620)
+    contract(desk, "CC", price=620)
+    desk("invoice contract CC --customer AA --number C1 --from 2026-01-01 --to 2026-01-05")
+    desk("invoice issue C1")
+    said = desk("contract cancel CB --customer AA --reason closed", plain=True)
+    assert "invoice contract CB --customer AA --from 2026-01-01 --to 2026-01-12" in said
+    said = desk("contract cancel CC --customer AA --reason closed", plain=True)
+    assert "--from 2026-01-06 --to 2026-01-12" in said
+    on(monkeypatch, "2026-02-02")
+    gaps = {row["code"]: row for row in desk("report gaps --on 2026-01-31")["data"]}
+    assert gaps["CB"]["oldest_missing"] == "2026-01-01"
+    assert gaps["CC"]["oldest_missing"] == "2026-01-06"
+    found = desk("run --month 2026-01")["data"]
+    assert {line["contract_code"]: line["total_cents"] for line in found["lines"]} == {
+        "CB": 28560,
+        "CC": 16660,
+    }
+    assert desk("report contract-unbilled --as-of 2026-01-31")["totals"]["value_cents"] == 38000
+    for line in found["lines"]:
+        desk(f"invoice issue {line['invoice_number']} --on 2026-01-31")
+    again = desk("run --month 2026-01")["data"]
+    assert (again["billed"], again["skipped"], again["failed"]) == (0, 2, 0)
+    assert desk("report gaps --on 2026-01-31")["data"] == []
+    assert desk("run --month 2026-02")["data"]["lines"] == []
+
+
+def test_hours_on_a_quoted_job_name_the_agreed_price(desk, run):
+    desk("quote raise --customer AA --site HQ --number Q1 --line labour:repair:1:400")
+    desk("quote send Q1")
+    desk("quote accept Q1 --work-order QJ")
+    desk("workorder start QJ")
+    desk(
+        "workorder hours QJ --technician TT --from 2026-01-12T07:00:00Z "
+        "--to 2026-01-12T12:00:00Z --rate 90"
+    )
+    desk("workorder complete QJ --note done")
+    assert "400.00" in desk("report unbilled", plain=True)
+    code, _, warning = run(*shlex.split("invoice workorder QJ --number F1"))
+    assert code == 0
+    for words in ("400.00", "quote Q1", "invoice void F1", "invoice from-quote Q1"):
+        assert words in warning
+    desk("invoice void F1 --reason price")
+    assert desk("invoice from-quote Q1 --number F2")["data"]["total_cents"] == 40000

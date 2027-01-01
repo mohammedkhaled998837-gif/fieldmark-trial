@@ -5,7 +5,8 @@ time is how a period gets forgotten, so this module walks every contract in
 force, bills the periods that fall inside the month, and reports what it did.
 
 A contract that has already been billed for that month is skipped rather than
-billed twice: the run is safe to repeat.
+billed twice: the run is safe to repeat. One cancelled during the month is billed
+for the days it served.
 """
 
 from __future__ import annotations
@@ -15,7 +16,8 @@ from datetime import date, timedelta
 
 from fieldmark.db.store import Store
 from fieldmark.domain.billing import BillingService
-from fieldmark.domain.contracts import ContractRepository
+from fieldmark.domain.contracts import Contract, ContractRepository
+from fieldmark.domain.fee_end import last_day_served, unbilled_days
 from fieldmark.domain.terms import in_force
 from fieldmark.errors import FieldmarkError, ValidationError
 
@@ -112,33 +114,36 @@ class InvoiceRun:
                     )
                     and contract.end_date >= first
                 )
+                or self._served(contract, first, last)
             )
         ]
         lines: list[RunLine] = []
         for contract in contracts:
-            number, billed = self._number(contract.id, contract.code, first, last)
-            if billed:
-                lines.append(
-                    RunLine(contract.code, "skipped", number, 0, "already billed for this month")
-                )
+            if contract.status != "cancelled":
+                lines.append(self._bill(contract, first, last, "drafted for review"))
                 continue
-            try:
-                invoice = self._billing.invoice_contract_period(
-                    contract.id, number=number, first=first.isoformat(), last=last.isoformat()
-                )
-            except FieldmarkError as refused:
-                lines.append(RunLine(contract.code, "failed", None, 0, refused.message))
-                continue
-            if invoice.total_cents == 0:
-                lines.append(RunLine(contract.code, "skipped", number, 0, "nothing fell due"))
-                continue
-            lines.append(
-                RunLine(
-                    contract.code,
-                    "billed",
-                    invoice.number,
-                    invoice.total_cents,
-                    "drafted for review",
-                )
-            )
+            left = unbilled_days(self._store, contract, first, last)
+            if not left:
+                lines.append(RunLine(contract.code, "skipped", None, 0, "nothing left to bill"))
+            for start, end in left:
+                lines.append(self._bill(contract, start, end, f"cancelled, billed to {end}"))
         return RunReport(month=month, lines=tuple(lines))
+
+    def _served(self, contract: Contract, first: date, last: date) -> bool:
+        """Whether a contract cancelled since then was still running in the month."""
+        stopped = last_day_served(self._store, contract)
+        return stopped is not None and contract.start_date <= last and stopped >= first
+
+    def _bill(self, contract: Contract, first: date, last: date, note: str) -> RunLine:
+        number, billed = self._number(contract.id, contract.code, first, last)
+        if billed:
+            return RunLine(contract.code, "skipped", number, 0, "already billed for this month")
+        try:
+            invoice = self._billing.invoice_contract_period(
+                contract.id, number=number, first=first.isoformat(), last=last.isoformat()
+            )
+        except FieldmarkError as refused:
+            return RunLine(contract.code, "failed", None, 0, refused.message)
+        if invoice.total_cents == 0:
+            return RunLine(contract.code, "skipped", number, 0, "nothing fell due")
+        return RunLine(contract.code, "billed", invoice.number, invoice.total_cents, note)
