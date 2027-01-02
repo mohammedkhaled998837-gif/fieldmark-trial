@@ -11,13 +11,17 @@ from __future__ import annotations
 from fieldmark.clock import format_instant
 from fieldmark.db.store import Store
 from fieldmark.domain.billing_reads import (
+    ADJUSTMENT_SQL,
+    LIVE_INVOICE_SQL,
     METHODS,
     OPEN_STATUSES,
+    OUTSTANDING_CENTS_SQL,
     Invoice,
     InvoiceReads,
     status_for_balance,
 )
 from fieldmark.domain.cash_entries import cash_floor, check_duplicate
+from fieldmark.domain.sql import fill
 from fieldmark.domain.validation import (
     check_choice,
     check_integer,
@@ -244,15 +248,60 @@ class PaymentsMixin(InvoiceReads):
                     format_instant(self._store.clock.now()),
                 ),
             )
+            # Still inside the refund: a stop between the two would leave the
+            # bill reading paid with the money already gone back.
+            self._follow_balance(invoice_id)
+        return self.get(invoice_id)
+
+    def _follow_balance(
+        self,
+        invoice_id: str,
+        *,
+        action: str = "invoice.status_from_balance",
+        detail: dict[str, object] | None = None,
+    ) -> None:
+        """Leave a sent bill in the status its balance says, if it is not there yet.
+
+        The caller holds the transaction of the money move, so the move and the
+        status it leads to are kept or lost together.
+        """
+        invoice = self.get(invoice_id)
         status = status_for_balance(
             self.adjusted_total(invoice_id), self.outstanding_cents(invoice_id)
         )
-        if invoice.status != status and invoice.status in {"issued", "part_paid", "paid"}:
-            with self._store.mutate(
-                "invoice.status_from_balance", ENTITY, invoice_id, {"status": status}
-            ):
-                self._store.execute(
-                    "UPDATE invoices SET status = ?, updated_at = ? WHERE id = ?",
-                    (status, format_instant(self._store.clock.now()), invoice_id),
-                )
-        return self.get(invoice_id)
+        if invoice.status == status or invoice.status not in (*OPEN_STATUSES, "paid"):
+            return
+        with self._store.mutate(action, ENTITY, invoice_id, detail or {"status": status}):
+            self._store.execute(
+                "UPDATE invoices SET status = ?, updated_at = ? WHERE id = ?",
+                (status, format_instant(self._store.clock.now()), invoice_id),
+            )
+
+    def repair_statuses(self) -> None:
+        """Put right the bills an interrupted refund or credit left half written.
+
+        Up to 0.106.0 the status followed in a second write, so a stop between
+        the two left a bill reading paid with money owed, or open with none.
+        Only bills with a refund or a credit can hold that. A book without one
+        is read once and not written to.
+        """
+        rows = self._store.query_all(
+            fill(
+                "SELECT i.id, i.status, i.total_cents + {change} AS total, {balance} AS owed"
+                " FROM invoices i WHERE {live} AND"
+                " (EXISTS (SELECT 1 FROM refunds r WHERE r.invoice_id = i.id)"
+                " OR EXISTS (SELECT 1 FROM credit_notes c WHERE c.invoice_id = i.id))",
+                change=ADJUSTMENT_SQL,
+                balance=OUTSTANDING_CENTS_SQL,
+                live=LIVE_INVOICE_SQL,
+            )
+        )
+        stale = [
+            row.text("id")
+            for row in rows
+            if row.text("status") != status_for_balance(row.integer("total"), row.integer("owed"))
+        ]
+        if stale:
+            with self._store.transaction():
+                for invoice_id in stale:
+                    self._follow_balance(invoice_id)

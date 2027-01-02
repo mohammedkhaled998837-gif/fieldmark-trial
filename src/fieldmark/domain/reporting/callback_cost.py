@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from fieldmark.db.store import Store
-from fieldmark.domain.reporting.money import job_cost
+from fieldmark.domain.reporting.account_cost import costs_by_account
 from fieldmark.domain.reporting.window import bounds, instants
 
 
@@ -75,25 +75,14 @@ def callback_costs(
         " AND w.reported_at >= ? AND w.reported_at < ?",
         instants(store, start, end),
     )
-    held: dict[str, list[int]] = {}
-    names: dict[str, str] = {}
-    for row in rows:
-        code = row.text("code")
-        names[code] = row.text("name")
-        cost = job_cost(store, row.text("work_order_id"))
-        counted = held.setdefault(code, [0, 0, 0])
-        counted[0] += 1
-        counted[1] += cost.billed_cents
-        counted[2] += cost.parts_cost_cents + cost.labour_value_cents
     found = [
         CallbackCost(
-            code=code,
-            name=names[code],
-            callbacks=counted[0],
-            billed_cents=counted[1],
-            cost_cents=counted[2],
+            code=account.code,
+            name=account.name,
+            callbacks=account.jobs,
+            billed_cents=account.billed_cents,
+            cost_cents=account.cost_cents,
         )
-        for code, counted in held.items()
+        for account in costs_by_account(store, rows)
     ]
-    found.sort(key=lambda row: (-row.cost_cents, row.code))
     return CallbackCostReport(since=start.isoformat(), until=end.isoformat(), rows=found)

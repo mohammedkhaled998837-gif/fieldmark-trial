@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.desk_day import complete_on
+from tests.support import _reported_job
 
 Run = Callable[..., tuple[int, str, str]]
 
@@ -18,30 +19,6 @@ def _today() -> str:
     from tests.desk_day import OPENING
 
     return OPENING.date().isoformat()
-
-
-def _job(run: Run) -> None:
-    status, _, err = run(
-        "workorder",
-        "open",
-        "--customer",
-        "ACME",
-        "--site",
-        "HQ",
-        "--asset",
-        "CH-01",
-        "--code",
-        "WO-1",
-        "--kind",
-        "corrective",
-        "--priority",
-        "high",
-        "--summary",
-        "Chiller tripped",
-        "--reported",
-        "2026-03-02T09:00:00Z",
-    )
-    assert status == 0, err
 
 
 def test_the_rota_can_find_room_for_a_visit(prepared: Run) -> None:
@@ -491,7 +468,7 @@ def test_every_money_report_runs_on_a_book_with_a_customer(
 
 def test_refunds_can_be_written_out_for_a_spreadsheet(prepared: Run, tmp_path: Path) -> None:
     """The money that went back is a ledger too, and a ledger belongs in a file."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-01", "--name", "Sam Rivera")
     prepared("workorder", "start", "WO-1")
     prepared(
@@ -539,7 +516,7 @@ def test_refunds_can_be_written_out_for_a_spreadsheet(prepared: Run, tmp_path: P
 
 def test_payments_and_credits_can_be_written_out(prepared: Run, tmp_path: Path) -> None:
     """Both ledgers the reports read can be handed to a spreadsheet."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-02", "--name", "Alex Kim")
     prepared("workorder", "start", "WO-1")
     prepared(
@@ -590,7 +567,7 @@ def test_payments_and_credits_can_be_written_out(prepared: Run, tmp_path: Path) 
 
 def test_a_money_list_keeps_its_totals_in_the_json(prepared: Run) -> None:
     """The figure under a list of receipts is the reason the list was read."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-03", "--name", "Nadia Hassan")
     prepared("workorder", "start", "WO-1")
     prepared(
@@ -744,7 +721,7 @@ def test_arrears_quotes_and_stock_moves_carry_their_figures(prepared: Run) -> No
 
 def test_invoices_payments_and_credits_can_be_narrowed(prepared: Run, tmp_path: Path) -> None:
     """A reconciliation is one customer or one window, not the whole book."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-04", "--name", "Omar Fathi")
     prepared("workorder", "start", "WO-1")
     prepared(
@@ -797,7 +774,7 @@ def test_invoices_payments_and_credits_can_be_narrowed(prepared: Run, tmp_path: 
 
 def test_a_zero_in_an_export_is_a_zero(prepared: Run, tmp_path: Path) -> None:
     """An empty cell and a zero are different answers to a spreadsheet."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-05", "--name", "Salma Adel")
     prepared("workorder", "start", "WO-1")
     prepared(
@@ -829,7 +806,7 @@ def test_a_zero_in_an_export_is_a_zero(prepared: Run, tmp_path: Path) -> None:
 
 def test_work_orders_can_be_narrowed_to_one_customer(prepared: Run, tmp_path: Path) -> None:
     """A month's jobs for one account is the file a review asks for."""
-    _job(prepared)
+    _reported_job(prepared)
     destination = tmp_path / "workorders.csv"
     status, _, err = prepared(
         "export", "workorders", "--out", str(destination), "--customer", "ACME", "--days", "3650"
@@ -964,7 +941,7 @@ def test_a_report_with_rows_still_answers_in_json(prepared: Run) -> None:
     empty book parsed and a real one raised "Object of type ... is not JSON
     serializable".
     """
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-06", "--name", "Huda Kamal")
     prepared("workorder", "start", "WO-1")
     prepared(
@@ -1095,7 +1072,7 @@ def test_stock_can_be_written_out_for_a_spreadsheet(prepared: Run, tmp_path: Pat
 
 def test_overdue_can_be_read_across_the_whole_book(prepared: Run) -> None:
     """A credit controller asks which invoices are late anywhere, not one by one."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-07", "--name", "Rania Said")
     prepared("workorder", "start", "WO-1")
     prepared(
@@ -1137,7 +1114,7 @@ def test_overdue_can_be_read_across_the_whole_book(prepared: Run) -> None:
 
 def test_an_invoice_shows_the_notes_credited_against_it(prepared: Run) -> None:
     """An invoice view that hides the credit notes explains the wrong balance."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-08", "--name", "Mona Farid")
     prepared("workorder", "start", "WO-1")
     prepared(
@@ -1357,7 +1334,7 @@ def test_the_supplier_spend_gathers_into_bands(prepared: Run) -> None:
 
 def test_the_backlog_gathers_by_priority(prepared: Run) -> None:
     """Whether the promise being broken is the one with a penalty on it is a count."""
-    _job(prepared)
+    _reported_job(prepared)
     status, out, err = prepared("--json", "report", "backlog", "--by-priority")
     assert status == 0, err
     levels = json.loads(out)
@@ -1686,7 +1663,7 @@ def test_turnover_and_open_orders_can_be_written_out(prepared: Run, tmp_path: Pa
 
 def test_aged_debt_can_be_read_one_account_at_a_time(prepared: Run) -> None:
     """The buckets answer "how late is the money", the accounts "who owes it"."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-09", "--name", "Aya Nabil")
     prepared("workorder", "start", "WO-1")
     prepared(
@@ -1770,7 +1747,7 @@ def test_prices_say_which_parts_got_dearer(prepared: Run) -> None:
 
 def test_a_job_that_lost_money_is_named(prepared: Run) -> None:
     """The work was done, the parts went out, and nobody raised the invoice."""
-    _job(prepared)
+    _reported_job(prepared)
     status, _, err = prepared(
         "stock", "add-location", "--code", "WH-L", "--name", "Store", "--kind", "warehouse"
     )
@@ -1937,7 +1914,7 @@ def test_losses_and_write_offs_can_be_written_out(prepared: Run, tmp_path: Path)
 
 def test_retention_says_which_accounts_went_quiet(prepared: Run) -> None:
     """A customer who stopped buying is the quietest thing in the book."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-11", "--name", "Nour Amin")
     prepared("workorder", "start", "WO-1")
     prepared(
@@ -1981,7 +1958,7 @@ def test_retention_says_which_accounts_went_quiet(prepared: Run) -> None:
 
 def test_the_state_totals_match_the_plain_report(prepared: Run) -> None:
     """Grouping must not lose or invent money: the states add up to the plain rows."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("customer", "add", "--code", "NEWB", "--name", "Newcomer")
     prepared("customer", "add", "--code", "OLDER", "--name", "Older Timer")
 
@@ -2001,7 +1978,7 @@ def test_the_state_totals_match_the_plain_report(prepared: Run) -> None:
 
 def test_a_state_row_carries_the_quietest_account_in_it(prepared: Run) -> None:
     """The worst silence in a state is the number that decides whether to call."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("customer", "add", "--code", "NEWB", "--name", "Newcomer")
 
     status, out, err = prepared(
@@ -2015,7 +1992,7 @@ def test_a_state_row_carries_the_quietest_account_in_it(prepared: Run) -> None:
 
 def test_the_state_table_prints_a_summary(prepared: Run) -> None:
     """The table is the same numbers in a shape a manager reads down, with the count on top."""
-    _job(prepared)
+    _reported_job(prepared)
 
     status, out, err = prepared("report", "retention", "--by-state", "--until", "2026-04-01")
     assert status == 0, err
@@ -2025,7 +2002,7 @@ def test_the_state_table_prints_a_summary(prepared: Run) -> None:
 
 def test_the_call_sheet_can_be_written_out(prepared: Run, tmp_path: Path) -> None:
     """The retention rows go to a spreadsheet, and the states go out the same way."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("customer", "add", "--code", "NEWB", "--name", "Newcomer")
 
     sheet = tmp_path / "retention.csv"
@@ -2047,7 +2024,7 @@ def test_the_call_sheet_can_be_written_out(prepared: Run, tmp_path: Path) -> Non
 
 def test_the_quiet_filter_carries_into_the_sheet(prepared: Run, tmp_path: Path) -> None:
     """A sheet of names worth a call should hold only those names."""
-    _job(prepared)
+    _reported_job(prepared)
 
     sheet = tmp_path / "quiet.csv"
     status, _, err = prepared("export", "retention", "--out", str(sheet), "--until", "2026-06-30")
@@ -2065,7 +2042,7 @@ def test_the_quiet_filter_carries_into_the_sheet(prepared: Run, tmp_path: Path) 
 
 def test_a_closed_job_nobody_billed_is_named(prepared: Run) -> None:
     """The work is done and the customer has had it; only the bill is missing."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-12", "--name", "Amr Sabry")
     prepared("workorder", "start", "WO-1")
     prepared(
@@ -2100,7 +2077,7 @@ def test_a_closed_job_nobody_billed_is_named(prepared: Run) -> None:
 
 def test_a_contract_period_that_was_never_billed_is_named(prepared: Run) -> None:
     """A period that came due and was never invoiced is money nobody asked for."""
-    _job(prepared)
+    _reported_job(prepared)
     status, _, err = prepared(
         "asset",
         "add",
@@ -2160,7 +2137,7 @@ def test_a_contract_period_that_was_never_billed_is_named(prepared: Run) -> None
 
 def test_unbilled_and_gaps_can_be_written_out(prepared: Run, tmp_path: Path) -> None:
     """Both lists end up in a spreadsheet somebody works through."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-13", "--name", "Rami Fouad")
     prepared("workorder", "start", "WO-1")
     prepared(
@@ -2191,7 +2168,7 @@ def test_unbilled_and_gaps_can_be_written_out(prepared: Run, tmp_path: Path) -> 
 
 def test_cash_can_be_read_one_method_at_a_time(prepared: Run) -> None:
     """A bank statement is reconciled one way of paying at a time."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-14", "--name", "Laila Hosny")
     prepared("workorder", "start", "WO-1")
     prepared(
@@ -2244,7 +2221,7 @@ def test_cash_can_be_read_one_method_at_a_time(prepared: Run) -> None:
 
 def test_the_money_in_can_be_read_by_month(prepared: Run, tmp_path: Path) -> None:
     """The list says who paid; the months say whether the money arriving is steady."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-17", "--name", "Omar Adel")
     prepared("workorder", "start", "WO-1")
     prepared(
@@ -2292,7 +2269,7 @@ def test_the_money_in_can_be_read_by_month(prepared: Run, tmp_path: Path) -> Non
 
 def test_the_refunds_can_be_read_by_the_way_the_money_left(prepared: Run, tmp_path: Path) -> None:
     """A card refund and a cash refund are the same loss and a different morning's work."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-16", "--name", "Nadia Kamal")
     prepared("workorder", "start", "WO-1")
     prepared(
@@ -2353,7 +2330,7 @@ def test_the_refunds_can_be_read_by_the_way_the_money_left(prepared: Run, tmp_pa
 
 def test_credits_and_refunds_can_be_read_by_reason(prepared: Run) -> None:
     """A month of goodwill is a number somebody has to explain, per reason."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-15", "--name", "Hala Mansour")
     prepared("workorder", "start", "WO-1")
     prepared(
@@ -2490,7 +2467,7 @@ def test_lead_times_say_which_suppliers_are_slow(prepared: Run) -> None:
 
 def test_the_outlook_says_what_is_due_in_and_out(prepared: Run) -> None:
     """Money already promised in both directions is the only honest forecast."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-16", "--name", "Yara Sobhy")
     prepared("workorder", "start", "WO-1")
     prepared(
@@ -2528,7 +2505,7 @@ def test_the_outlook_says_what_is_due_in_and_out(prepared: Run) -> None:
 
 def test_outlook_and_lead_times_can_be_written_out(prepared: Run, tmp_path: Path) -> None:
     """Both are working lists somebody takes into a meeting."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-17", "--name", "Dina Fahmy")
     prepared("workorder", "start", "WO-1")
     prepared(
@@ -2792,7 +2769,7 @@ def test_the_buying_list_can_be_written_out(prepared: Run, tmp_path: Path) -> No
 
 def test_the_scorecard_joins_hours_to_closed_work(prepared: Run) -> None:
     """The hours and the closing record on one line, because they decide together."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-21", "--name", "Hoda Amin")
     prepared("technician", "add", "--code", "T-22", "--name", "Bassem Nour")
     prepared("workorder", "start", "WO-1")
@@ -2847,7 +2824,7 @@ def test_the_scorecard_joins_hours_to_closed_work(prepared: Run) -> None:
 
 def test_the_scorecard_and_the_price_list_can_be_written_out(prepared: Run, tmp_path: Path) -> None:
     """Both pages are read in a spreadsheet, so both leave the terminal."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-31", "--name", "Yara Saad")
     prepared("workorder", "start", "WO-1")
     prepared(
@@ -2989,7 +2966,7 @@ def test_each_part_says_when_its_shelf_runs_out(prepared: Run) -> None:
         )
         assert status == 0, err
     prepared("stock", "receive", "--part", "DEAD-1", "--location", "WH", "--quantity", "50")
-    _job(prepared)
+    _reported_job(prepared)
     prepared("stock", "receive", "--part", "FAST-1", "--location", "WH", "--quantity", "12")
     prepared("stock", "receive", "--part", "SLOW-1", "--location", "WH", "--quantity", "202")
     for sku, quantity in (("FAST-1", 10), ("SLOW-1", 2)):
@@ -3041,7 +3018,7 @@ def test_when_parts_run_out_can_be_written_out(prepared: Run, tmp_path: Path) ->
         "6.00",
     )
     prepared("stock", "receive", "--part", "FAST-9", "--location", "WH", "--quantity", "5")
-    _job(prepared)
+    _reported_job(prepared)
     status, out, err = prepared(
         "--json",
         "stock",
@@ -3069,7 +3046,7 @@ def test_when_parts_run_out_can_be_written_out(prepared: Run, tmp_path: Path) ->
 
 def test_each_kind_of_job_says_what_it_left(prepared: Run, tmp_path: Path) -> None:
     """A callout and an inspection are not the same business."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-51", "--name", "Dalia Fahmy")
     prepared("workorder", "start", "WO-1")
     prepared(
@@ -3209,7 +3186,7 @@ def test_an_open_quote_says_how_long_it_has_waited(prepared: Run, tmp_path: Path
 
 def test_the_days_each_technician_worked_are_counted(prepared: Run, tmp_path: Path) -> None:
     """A person cannot be on site more days than the month holds, so the days are counted."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-61", "--name", "Rami Sobhy")
     prepared("workorder", "start", "WO-1")
     for day in ("2026-03-02", "2026-03-03"):
@@ -3297,7 +3274,7 @@ def test_a_supplier_is_scored_on_money_and_days(prepared: Run, tmp_path: Path) -
 
 def test_a_jobs_money_is_shared_across_the_people_who_did_it(prepared: Run, tmp_path: Path) -> None:
     """Billed money belongs to the job, so it is shared by the hours booked on it."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-71", "--name", "Samer Adly")
     prepared("technician", "add", "--code", "T-72", "--name", "Laila Hosny")
     prepared("workorder", "start", "WO-1")
@@ -3373,7 +3350,7 @@ def test_each_family_of_parts_says_how_often_it_turns(prepared: Run, tmp_path: P
         )
         assert status == 0, err
         prepared("stock", "receive", "--part", sku, "--location", "WH", "--quantity", "10")
-    _job(prepared)
+    _reported_job(prepared)
     for sku, quantity in (("FAM-1", 4), ("FAM-3", 2)):
         status, out, err = prepared(
             "--json",
@@ -3441,7 +3418,7 @@ def test_what_the_check_found_can_be_written_out(prepared: Run, tmp_path: Path) 
 
 def test_time_given_away_is_priced(prepared: Run, tmp_path: Path) -> None:
     """Ten hours given away is a number of pounds, not a percentage."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-81", "--name", "Hany Lutfi")
     prepared("workorder", "start", "WO-1")
     prepared(
@@ -3510,7 +3487,7 @@ def test_the_parts_on_a_job_are_priced_against_its_bill(prepared: Run, tmp_path:
         "150.00",
     )
     prepared("stock", "receive", "--part", "PPJ-1", "--location", "WH", "--quantity", "2")
-    _job(prepared)
+    _reported_job(prepared)
     status, _, err = prepared("workorder", "start", "WO-1")
     assert status == 0, err
     status, out, err = prepared(
@@ -3553,7 +3530,7 @@ def test_the_parts_on_a_job_are_priced_against_its_bill(prepared: Run, tmp_path:
 
 def test_the_losses_gather_under_the_account(prepared: Run) -> None:
     """One loss is a mistake; the same account losing twice is a price that does not fit."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-95", "--name", "Nabil Shawky")
     prepared("workorder", "start", "WO-1")
     prepared(
@@ -3607,7 +3584,7 @@ def test_the_losses_gather_under_the_account(prepared: Run) -> None:
 
 def test_the_late_money_gathers_by_account(prepared: Run) -> None:
     """A credit controller works from invoices; a manager asks who is not paying."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-97", "--name", "Sahar Zaki")
     prepared("workorder", "start", "WO-1")
     status, _, err = prepared(
@@ -3801,7 +3778,7 @@ def test_the_certificates_gather_by_technician(prepared: Run) -> None:
 
 def test_the_money_received_gathers_by_account(prepared: Run) -> None:
     """A list of receipts is what a bookkeeper posts; by account it says who pays."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-99", "--name", "Heba Rashed")
     prepared("workorder", "start", "WO-1")
     status, _, err = prepared(
@@ -3847,7 +3824,7 @@ def test_the_money_received_gathers_by_account(prepared: Run) -> None:
 
 def test_the_money_back_gathers_by_account(prepared: Run) -> None:
     """A refund list is a list of events; by account it says who keeps getting money back."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-77", "--name", "Rana Kamel")
     prepared("workorder", "start", "WO-1")
     status, _, err = prepared(
@@ -3897,7 +3874,7 @@ def test_the_money_back_gathers_by_account(prepared: Run) -> None:
 
 def test_the_credit_notes_gather_by_account(prepared: Run) -> None:
     """A credit list is a list of decisions; by account it says who keeps being credited."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-76", "--name", "Louay Amin")
     prepared("workorder", "start", "WO-1")
     status, _, err = prepared(
@@ -4384,7 +4361,7 @@ def test_the_crew_bands_say_when_nobody_worked(prepared: Run) -> None:
 
 def test_the_waiting_jobs_count_under_the_promise_they_carry(prepared: Run) -> None:
     """One late callout and twelve are the same number until they are counted apart."""
-    _job(prepared)
+    _reported_job(prepared)
     status, _, err = prepared(
         "workorder",
         "open",
@@ -4792,7 +4769,7 @@ def test_the_certificate_bands_say_when_nothing_ends(prepared: Run) -> None:
 
 def test_the_callbacks_gather_by_how_much_came_back(prepared: Run) -> None:
     """One machine at half is a machine; a dozen at a tenth is a way of working."""
-    _job(prepared)
+    _reported_job(prepared)
     status, _, err = prepared(
         "workorder", "follow-up", "WO-1", "--code", "WO-CB2", "--summary", "Came back"
     )
@@ -5136,7 +5113,7 @@ def test_the_part_traffic_says_when_nothing_moved(prepared: Run) -> None:
 
 def test_the_backlog_gathers_by_the_state_it_sits_in(prepared: Run) -> None:
     """Forty jobs waiting on a customer and forty waiting on a part are different mornings."""
-    _job(prepared)
+    _reported_job(prepared)
     status, _, err = prepared(
         "workorder",
         "open",
@@ -5181,7 +5158,7 @@ def test_the_state_backlog_says_when_nothing_is_open(prepared: Run) -> None:
 
 def test_the_backlog_gathers_by_the_month_the_work_came_in(prepared: Run) -> None:
     """A month that took in forty and closed twenty will be carried into the next."""
-    _job(prepared)
+    _reported_job(prepared)
 
     status, out, err = prepared("--json", "report", "backlog", "--by-month", "--on", "2026-03-31")
     assert status == 0, err
@@ -5203,7 +5180,7 @@ def test_the_month_backlog_says_when_no_work_came_in(prepared: Run) -> None:
 
 def test_the_backlog_reads_a_day_as_the_end_of_that_day(prepared: Run) -> None:
     """A day given as --on has to be an instant the book can compare, not a bare date."""
-    _job(prepared)
+    _reported_job(prepared)
 
     status, out, err = prepared(
         "--json", "report", "backlog", "--by-priority", "--on", "2026-03-31"
@@ -5256,7 +5233,7 @@ def test_the_permission_view_says_when_nothing_ends(prepared: Run) -> None:
 
 def test_the_callbacks_gather_under_the_site(prepared: Run) -> None:
     """A building that keeps coming back is one caretaker and one plant room."""
-    _job(prepared)
+    _reported_job(prepared)
     status, _, err = prepared(
         "workorder", "follow-up", "WO-1", "--code", "WO-CS1", "--summary", "Came back"
     )
@@ -5476,7 +5453,7 @@ def test_the_account_renewals_say_when_nothing_ends(prepared: Run) -> None:
 
 def test_the_retention_gathers_by_the_depth_of_the_silence(prepared: Run) -> None:
     """A month of silence is a nudge and a year of it is a win-back."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("customer", "add", "--code", "NEWB", "--name", "Newcomer")
 
     status, out, err = prepared("--json", "report", "retention", "--until", "2026-04-01")
@@ -5743,7 +5720,7 @@ def test_the_price_list_gathers_under_the_supplier(prepared: Run) -> None:
 
 def test_the_given_away_time_gathers_under_the_account(prepared: Run) -> None:
     """Work quietly given away is either a relationship or a contract sold cheap."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-GV", "--name", "Given Hand")
     prepared("workorder", "start", "WO-1")
     status, _, err = prepared(
@@ -5990,7 +5967,7 @@ def test_the_stocktakes_gather_under_the_reason_written_on_them(prepared: Run) -
 
 def test_the_late_money_gathers_under_the_month_it_was_due(prepared: Run) -> None:
     """The age page says how bad the money is; the month page says where collecting stopped."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-98", "--name", "Mona Fahmy")
     prepared("workorder", "start", "WO-1")
     status, _, err = prepared(
@@ -6030,7 +6007,7 @@ def test_the_late_money_gathers_under_the_month_it_was_due(prepared: Run) -> Non
 
 def test_the_crew_hours_gather_under_the_month_they_were_booked(prepared: Run) -> None:
     """A per-person page says who is busy; the month page says which month paid."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-MON", "--name", "Hoda Amin")
     prepared("workorder", "start", "WO-1")
     for start, end in (
@@ -6070,7 +6047,7 @@ def test_the_crew_hours_gather_under_the_month_they_were_booked(prepared: Run) -
 
 def test_the_missing_bills_gather_under_the_month_they_closed(prepared: Run) -> None:
     """A month where the invoice run was skipped reads as one line, not six jobs."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-UM", "--name", "Nabil Rashad")
     prepared("workorder", "start", "WO-1")
     status, _, err = prepared(
@@ -6303,7 +6280,7 @@ def test_the_stocktakes_gather_under_the_month_they_happened(prepared: Run) -> N
 
 def test_the_time_given_away_gathers_under_the_month_it_was_worked(prepared: Run) -> None:
     """A month that stands out is a job nobody billed, not a rate card problem."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-GM", "--name", "Sherif Adel")
     prepared("workorder", "start", "WO-1")
     status, _, err = prepared(
@@ -6381,7 +6358,7 @@ def test_the_supplier_scores_gather_under_the_month_ordered(prepared: Run) -> No
 
 def test_the_closures_gather_under_the_month_they_happened(prepared: Run) -> None:
     """A month where a fifth of the closures came back is a month the fixes did not hold."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-FX", "--name", "Rania Kamal")
     prepared("workorder", "start", "WO-1")
     status, _, err = prepared(
@@ -6419,7 +6396,7 @@ def test_the_closures_gather_under_the_month_they_happened(prepared: Run) -> Non
 
 def test_the_worked_days_gather_under_the_month_they_fell_in(prepared: Run) -> None:
     """A month with half the usual days is holidays, or a day nobody wrote down."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-DM", "--name", "Ayman Zaki")
     prepared("workorder", "start", "WO-1")
     for start, end in (
@@ -6494,7 +6471,7 @@ def test_the_promises_gather_under_the_account_they_were_made_to(prepared: Run) 
     assert empty["totals"]["customers"] == 0
 
     _covered_contract(prepared)
-    _job(prepared)
+    _reported_job(prepared)
     status, out, err = prepared("--json", "report", "promises", "--days", "3650")
     assert status == 0, err
     plain = json.loads(out)
@@ -6511,7 +6488,7 @@ def test_the_promises_gather_under_the_account_they_were_made_to(prepared: Run) 
 
 def test_the_answering_speed_gathers_under_the_account_that_rang(prepared: Run) -> None:
     """A penalty clause reads the account, not the priority."""
-    _job(prepared)
+    _reported_job(prepared)
 
     status, out, err = prepared("--json", "report", "response", "--days", "365")
     assert status == 0, err
@@ -6531,7 +6508,7 @@ def test_the_answering_speed_gathers_under_the_account_that_rang(prepared: Run) 
 
 def test_the_return_visits_gather_under_the_month_the_job_came_in(prepared: Run) -> None:
     """A month where a fifth of the jobs came back is bad parts or new people."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("workorder", "start", "WO-1")
     prepared("workorder", "complete", "WO-1", "--note", "fixed")
 
@@ -6577,7 +6554,7 @@ def test_the_accounts_gather_under_the_month_they_last_bought(prepared: Run) -> 
 
 def test_the_closed_work_gathers_under_the_month_it_closed(prepared: Run) -> None:
     """A month that billed the same and left less is a price list losing ground."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-JM", "--name", "Hala Nabil")
     prepared("workorder", "start", "WO-1")
     status, _, err = prepared(
@@ -6693,7 +6670,7 @@ def test_the_consumption_gathers_under_the_month_it_happened(prepared: Run) -> N
         "50.00",
     )
     prepared("stock", "receive", "--part", "ST-1", "--location", "WH", "--quantity", "6")
-    _job(prepared)
+    _reported_job(prepared)
     prepared("workorder", "start", "WO-1")
     status, out, err = prepared(
         "--json",
@@ -6741,7 +6718,7 @@ def test_the_money_moved_gathers_under_the_account(prepared: Run) -> None:
 
 def test_the_scorecard_gathers_under_the_month(prepared: Run) -> None:
     """A month whose hours held up while the billable share fell changed shape."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-SM", "--name", "Adel Sobhy")
     prepared("workorder", "start", "WO-1")
     status, _, err = prepared(
@@ -6777,7 +6754,7 @@ def test_the_scorecard_gathers_under_the_month(prepared: Run) -> None:
 
 def test_the_corrective_work_gathers_under_the_month(prepared: Run) -> None:
     """A month with twice the corrective visits is a heatwave or a bad batch."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-TM", "--name", "Osama Adel")
     prepared("workorder", "start", "WO-1")
     status, _, err = prepared(
@@ -6811,7 +6788,7 @@ def test_the_corrective_work_gathers_under_the_month(prepared: Run) -> None:
 def test_the_visits_gather_under_the_month_the_work_closed(prepared: Run) -> None:
     """A year of visits in one month is a contract swept at renewal."""
     _covered_contract(prepared)
-    _job(prepared)
+    _reported_job(prepared)
     prepared("workorder", "start", "WO-1")
     prepared("workorder", "complete", "WO-1", "--note", "serviced")
 
@@ -6845,7 +6822,7 @@ def test_the_parts_heavy_jobs_gather_under_the_account(prepared: Run) -> None:
         "150.00",
     )
     prepared("stock", "receive", "--part", "PPC-1", "--location", "WH", "--quantity", "2")
-    _job(prepared)
+    _reported_job(prepared)
     prepared("workorder", "start", "WO-1")
     status, out, err = prepared(
         "--json",
@@ -6894,7 +6871,7 @@ def test_the_receipts_gather_by_size(prepared: Run) -> None:
 
 def test_the_booked_hours_gather_under_the_skill(prepared: Run) -> None:
     """Free hours nobody can sell are not room at all."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-SK", "--name", "Bassem Adel")
     status, _, err = prepared("technician", "skill", "T-SK", "--skill", "chillers", "--level", "3")
     assert status == 0, err
@@ -6944,7 +6921,7 @@ def test_the_parts_held_for_a_job_are_named_with_their_age(prepared: Run) -> Non
         "120.00",
     )
     prepared("stock", "receive", "--part", "HS-1", "--location", "WH", "--quantity", "4")
-    _job(prepared)
+    _reported_job(prepared)
     prepared("workorder", "start", "WO-1")
     status, _, err = prepared(
         "stock",
@@ -7001,7 +6978,7 @@ def test_a_job_cannot_be_reported_a_year_ahead(prepared: Run) -> None:
 
 def test_the_first_time_rate_says_which_closures_came_back(prepared: Run) -> None:
     """A job attended twice is a visit the business paid for twice."""
-    _job(prepared)
+    _reported_job(prepared)
     prepared("technician", "add", "--code", "T-FT", "--name", "Maha Sabry")
     prepared("workorder", "start", "WO-1")
     status, _, err = prepared(

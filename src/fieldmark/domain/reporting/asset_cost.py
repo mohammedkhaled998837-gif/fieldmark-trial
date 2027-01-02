@@ -16,7 +16,8 @@ from dataclasses import dataclass, field
 
 from fieldmark.db.store import Store
 from fieldmark.domain.reporting.money import job_cost
-from fieldmark.domain.reporting.window import Window, instants
+from fieldmark.domain.reporting.window import Window, edge_days, optional_instants
+from fieldmark.money import share_bp
 
 
 @dataclass(frozen=True)
@@ -37,11 +38,7 @@ class AssetCost:
         """Hold the margin and its share as fields, so the JSON carries them."""
         margin = self.billed_cents - self.parts_cost_cents - self.labour_value_cents
         object.__setattr__(self, "margin_cents", margin)
-        object.__setattr__(
-            self,
-            "margin_bp",
-            0 if self.billed_cents == 0 else round(10_000 * margin / self.billed_cents),
-        )
+        object.__setattr__(self, "margin_bp", share_bp(margin, self.billed_cents))
 
 
 @dataclass(frozen=True)
@@ -82,10 +79,7 @@ def asset_costs(store: Store, *, window: Window | None = None) -> AssetCostRepor
         " JOIN sites s ON s.id = a.site_id"
         " WHERE w.asset_id IS NOT NULL"
         " AND (? IS NULL OR (w.reported_at >= ? AND w.reported_at < ?))",
-        (
-            None if window is None else window.since,
-            *(instants(store, window.start, window.end) if window is not None else (None, None)),
-        ),
+        optional_instants(store, window),
     )
     held: dict[str, list[int]] = {}
     names: dict[str, tuple[str, str]] = {}
@@ -111,6 +105,5 @@ def asset_costs(store: Store, *, window: Window | None = None) -> AssetCostRepor
         for code, counted in held.items()
     ]
     found.sort(key=lambda row: (row.margin_cents, row.code))
-    since = window.since if window is not None else ""
-    until = window.until if window is not None else ""
+    since, until = edge_days(window)
     return AssetCostReport(since=since, until=until, rows=found)

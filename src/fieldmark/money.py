@@ -107,6 +107,16 @@ def divide_rounded(total: int, by: int) -> int:
     return int(exact.quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
+def share_bp(part: int, whole: int) -> int:
+    """``part`` as a share of ``whole`` in basis points, nothing when there is no whole.
+
+    A half rounds to the even number here, where :func:`divide_rounded` rounds it
+    away from zero. Reports print figures from both, so the two are not
+    interchangeable.
+    """
+    return 0 if whole == 0 else round(BASIS_POINTS_PER_UNIT * part / whole)
+
+
 def allocate(total: int, weights: list[int]) -> list[int]:
     """Split ``total`` across ``weights`` so the parts add up exactly.
 

@@ -15,6 +15,7 @@ from fieldmark.cli.export import (
     DESTINATION,
     PLAN_BAND_COLUMNS,
     PLAN_COLUMNS,
+    days_window,
     group,
     write_rows,
 )
@@ -28,14 +29,7 @@ from fieldmark.domain.reporting.plan import plan_by_band, plan_report
 
 @group.command("accounts")
 @DESTINATION
-@click.option(
-    "--days",
-    "days",
-    type=click.IntRange(min=1),
-    default=365,
-    show_default=True,
-    help="Billing window to count.",
-)
+@days_window(365, "Billing window to count.")
 @click.option("--until", "until", help="Read the book as it stood on this day.")
 @click.option(
     "--by-age", "by_age", is_flag=True, help="Write the debt bands rather than the accounts."
@@ -58,14 +52,7 @@ def export_accounts(
 
 @group.command("callbacks")
 @DESTINATION
-@click.option(
-    "--days",
-    "days",
-    type=click.IntRange(min=1),
-    default=90,
-    show_default=True,
-    help="How far back to count the jobs and the return visits.",
-)
+@days_window(90, "How far back to count the jobs and the return visits.")
 @click.option(
     "--by-customer",
     "by_customer",
@@ -90,14 +77,7 @@ def export_callbacks(context: CliContext, destination: Path, days: int, by_custo
 
 @group.command("plan")
 @DESTINATION
-@click.option(
-    "--days",
-    "days",
-    type=click.IntRange(min=1),
-    default=90,
-    show_default=True,
-    help="How far back to read the planned visits.",
-)
+@days_window(90, "How far back to read the planned visits.")
 @click.option(
     "--by-band",
     "by_band",

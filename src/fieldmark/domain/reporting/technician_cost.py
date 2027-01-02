@@ -17,7 +17,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from fieldmark.db.store import Store
-from fieldmark.domain.reporting.window import Window, instants
+from fieldmark.domain.reporting.window import Window, edge_days, optional_instants
+from fieldmark.money import share_bp
 
 
 @dataclass(frozen=True)
@@ -36,11 +37,7 @@ class TechnicianCost:
         """Hold the margin and its share as fields, so the JSON carries them."""
         margin = self.billed_cents - self.cost_cents
         object.__setattr__(self, "margin_cents", margin)
-        object.__setattr__(
-            self,
-            "margin_bp",
-            0 if self.billed_cents == 0 else round(10_000 * margin / self.billed_cents),
-        )
+        object.__setattr__(self, "margin_bp", share_bp(margin, self.billed_cents))
 
 
 @dataclass(frozen=True)
@@ -76,10 +73,7 @@ def technician_costs(store: Store, *, window: Window | None = None) -> Technicia
         " FROM labour_postings l JOIN technicians t ON t.id = l.technician_id"
         " WHERE (? IS NULL OR (l.started_at >= ? AND l.started_at < ?))"
         " GROUP BY t.id, t.code, t.name, t.cost_rate_cents",
-        (
-            None if window is None else window.since,
-            *(instants(store, window.start, window.end) if window is not None else (None, None)),
-        ),
+        optional_instants(store, window),
     )
     found = [
         TechnicianCost(
@@ -94,6 +88,5 @@ def technician_costs(store: Store, *, window: Window | None = None) -> Technicia
         for row in rows
     ]
     found.sort(key=lambda row: (row.margin_bp, row.code))
-    since = window.since if window is not None else ""
-    until = window.until if window is not None else ""
+    since, until = edge_days(window)
     return TechnicianCostReport(since=since, until=until, rows=found)

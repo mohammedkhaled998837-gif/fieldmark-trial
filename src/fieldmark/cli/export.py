@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import csv
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 
 import click
 
 from fieldmark.cli.context import CliContext
+from fieldmark.cli.options import Command
 from fieldmark.cli.output import emit_text
 from fieldmark.cli.resolve import customer as resolve_customer
 from fieldmark.domain.assets import AssetRepository
@@ -109,6 +110,24 @@ DESTINATION = click.option(
     help="File to write. Refused when it is already there, unless --force.",
 )
 
+ONE_CUSTOMER = click.option("--customer", default=None, help="One customer, by code.")
+
+LAST_DAYS = click.option(
+    "--days", "days", type=click.IntRange(min=1), default=None, help="Only the last N days."
+)
+
+
+def days_window(default: int, help_text: str) -> Callable[[Command], Command]:
+    """A ``--days`` that always has a value, for an export that reads a window."""
+    return click.option(
+        "--days",
+        "days",
+        type=click.IntRange(min=1),
+        default=default,
+        show_default=True,
+        help=help_text,
+    )
+
 
 @click.group(name="export")
 def group() -> None:
@@ -174,7 +193,7 @@ def write_rows(destination: Path, columns: Sequence[str], items: Iterable[object
 @group.command("workorders")
 @DESTINATION
 @click.option("--open-only", is_flag=True, help="Only jobs that are still open.")
-@click.option("--customer", default=None, help="One customer, by code.")
+@ONE_CUSTOMER
 @click.option("--days", "days", type=click.IntRange(min=1), default=None, help="Last N days.")
 @click.pass_obj
 def export_workorders(

@@ -72,6 +72,12 @@ class CliContext:
                 )
         elif write and self._store.actor is None:
             self._store.actor = actor
+        if write:
+            # Here and not on every open: a report never writes to the book, and
+            # the audit trail needs the operator a change is made under.
+            from fieldmark.domain.billing import BillingService
+
+            BillingService(self._store).repair_statuses()
         return self._store
 
     def close(self) -> None:

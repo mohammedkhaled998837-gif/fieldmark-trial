@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from fieldmark.db.store import Store
-from fieldmark.domain.reporting.window import Window, instants
+from fieldmark.domain.reporting.window import Window, edge_days, optional_instants
 
 
 @dataclass(frozen=True)
@@ -69,10 +69,7 @@ def part_failures(store: Store, *, window: Window | None = None) -> PartFailureR
          JOIN work_orders w ON w.id=m.work_order_id JOIN assets a ON a.id=w.asset_id
          GROUP BY p.id,a.id HAVING count(m.fitted)>1
          ORDER BY cost DESC,p.sku,a.code""",
-        (
-            None if window is None else window.since,
-            *(instants(store, window.start, window.end) if window is not None else (None, None)),
-        ),
+        optional_instants(store, window),
     )
     found = [
         PartFailure(
@@ -88,6 +85,5 @@ def part_failures(store: Store, *, window: Window | None = None) -> PartFailureR
         )
         for row in rows
     ]
-    since = window.since if window is not None else ""
-    until = window.until if window is not None else ""
+    since, until = edge_days(window)
     return PartFailureReport(since=since, until=until, rows=found)

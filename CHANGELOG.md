@@ -1,10 +1,22 @@
 ## [Unreleased]
 
+## [0.106.1] - 2027-01-02
+
 ### Changed
 
 - One typed helper looks a record up by its identifier or its code, for every kind of record.
 - The module map lists each module once, with the groupings that module holds.
 - The README and the contributing guide say what CI does: it installs from `uv.lock` and prints the duplication report without blocking a push.
+- The release run tests the tag with the packages from `uv.lock`, as every other run does.
+- The exports share one row writer and one set of options. The cost reports share one sum, one margin share and one window.
+- `scripts/duplication.py` measures the whole tree in about a minute and prints the same numbers as before.
+
+### Fixed
+
+- A refund or a credit and the bill's status are one write. A stop between them could leave a refunded bill reading paid, or a settled one open.
+- The next command that changes the book puts right a status left that way, and the audit trail names the change.
+- `export check --rule` with a name that is not a rule lists the rules, as `check` does. It stopped with a Python error.
+- The help of the stock exports says that `--force` replaces a file.
 
 ### Removed
 

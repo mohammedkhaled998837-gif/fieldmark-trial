@@ -6,35 +6,13 @@ import csv
 from collections.abc import Callable
 from pathlib import Path
 
+from tests.support import _reported_job
+
 Run = Callable[..., tuple[int, str, str]]
 
 
-def _job(run: Run) -> None:
-    status, _, err = run(
-        "workorder",
-        "open",
-        "--customer",
-        "ACME",
-        "--site",
-        "HQ",
-        "--asset",
-        "CH-01",
-        "--code",
-        "WO-1",
-        "--kind",
-        "corrective",
-        "--priority",
-        "high",
-        "--summary",
-        "Chiller tripped",
-        "--reported",
-        "2026-03-02T09:00:00Z",
-    )
-    assert status == 0, err
-
-
 def test_the_export_writes_a_header_and_one_row_per_job(prepared: Run, tmp_path: Path) -> None:
-    _job(prepared)
+    _reported_job(prepared)
     destination = tmp_path / "workorders.csv"
     status, out, err = prepared("export", "workorders", "--out", str(destination))
     assert status == 0, err

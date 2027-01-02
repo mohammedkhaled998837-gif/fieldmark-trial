@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from fieldmark.db.store import Store
 from fieldmark.domain.reporting.money import _live
 from fieldmark.domain.reporting.window import Window, instants
+from fieldmark.money import share_bp
 
 
 @dataclass(frozen=True)
@@ -38,11 +39,7 @@ class ContractMargin:
         """Hold the margin and its share as fields, so the JSON carries them."""
         margin = self.billed_cents - self.labour_cost_cents - self.parts_cost_cents
         object.__setattr__(self, "margin_cents", margin)
-        object.__setattr__(
-            self,
-            "margin_bp",
-            0 if self.billed_cents == 0 else round(10_000 * margin / self.billed_cents),
-        )
+        object.__setattr__(self, "margin_bp", share_bp(margin, self.billed_cents))
 
 
 @dataclass(frozen=True)
@@ -71,9 +68,7 @@ class ContractMarginReport:
     @property
     def margin_bp(self) -> int:
         """The book's margin on contract work, in basis points."""
-        if self.billed_cents == 0:
-            return 0
-        return round(10_000 * self.margin_cents / self.billed_cents)
+        return share_bp(self.margin_cents, self.billed_cents)
 
 
 def contract_margins(store: Store, *, window: Window) -> ContractMarginReport:

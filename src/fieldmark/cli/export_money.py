@@ -12,10 +12,13 @@ from fieldmark.cli.export import (
     CREDIT_COLUMNS,
     DESTINATION,
     INVOICE_COLUMNS,
+    LAST_DAYS,
+    ONE_CUSTOMER,
     PAYMENT_COLUMNS,
     PAYMENT_MONTH_COLUMNS,
     REFUND_COLUMNS,
     REFUND_METHOD_COLUMNS,
+    days_window,
     group,
     write_rows,
 )
@@ -40,10 +43,8 @@ from fieldmark.domain.reporting.window import window
 
 @group.command("invoices")
 @DESTINATION
-@click.option("--customer", default=None, help="One customer, by code.")
-@click.option(
-    "--days", "days", type=click.IntRange(min=1), default=None, help="Only the last N days."
-)
+@ONE_CUSTOMER
+@LAST_DAYS
 @click.pass_obj
 def export_invoices(
     context: CliContext, destination: Path, customer: str | None, days: int | None
@@ -82,10 +83,8 @@ def export_invoices(
 
 @group.command("payments")
 @DESTINATION
-@click.option("--customer", default=None, help="One customer, by code.")
-@click.option(
-    "--days", "days", type=click.IntRange(min=1), default=None, help="Only the last N days."
-)
+@ONE_CUSTOMER
+@LAST_DAYS
 @click.option(
     "--by-month", "by_month", is_flag=True, help="Write the months rather than the payments."
 )
@@ -119,10 +118,8 @@ def export_payments(
 
 @group.command("credits")
 @DESTINATION
-@click.option("--customer", default=None, help="One customer, by code.")
-@click.option(
-    "--days", "days", type=click.IntRange(min=1), default=None, help="Only the last N days."
-)
+@ONE_CUSTOMER
+@LAST_DAYS
 @click.pass_obj
 def export_credits(
     context: CliContext, destination: Path, customer: str | None, days: int | None
@@ -142,10 +139,8 @@ def export_credits(
 
 @group.command("refunds")
 @DESTINATION
-@click.option("--customer", default=None, help="One customer, by code.")
-@click.option(
-    "--days", "days", type=click.IntRange(min=1), default=None, help="Only the last N days."
-)
+@ONE_CUSTOMER
+@LAST_DAYS
 @click.option(
     "--by-method", "by_method", is_flag=True, help="Write the ways back rather than the refunds."
 )
@@ -276,14 +271,7 @@ WRITE_OFF_COLUMNS = ("recorded_on", "sku", "location_code", "quantity", "cost_ce
 
 @group.command("losses")
 @DESTINATION
-@click.option(
-    "--days",
-    "days",
-    type=click.IntRange(min=1),
-    default=90,
-    show_default=True,
-    help="How far back to look.",
-)
+@days_window(90, "How far back to look.")
 @click.pass_obj
 def export_losses(context: CliContext, destination: Path, days: int) -> int:
     """Write the jobs that lost money as CSV, one row each."""
@@ -296,14 +284,7 @@ def export_losses(context: CliContext, destination: Path, days: int) -> int:
 
 @group.command("write-offs")
 @DESTINATION
-@click.option(
-    "--days",
-    "days",
-    type=click.IntRange(min=1),
-    default=90,
-    show_default=True,
-    help="How far back to count.",
-)
+@days_window(90, "How far back to count.")
 @click.pass_obj
 def export_write_offs(context: CliContext, destination: Path, days: int) -> int:
     """Write what went missing off the shelves as CSV, one row each."""
@@ -319,14 +300,7 @@ UNBILLED_COLUMNS = ("code", "customer_code", "closed_on", "labour_value_cents", 
 
 @group.command("unbilled")
 @DESTINATION
-@click.option(
-    "--days",
-    "days",
-    type=click.IntRange(min=1),
-    default=90,
-    show_default=True,
-    help="How far back to look.",
-)
+@days_window(90, "How far back to look.")
 @click.pass_obj
 def export_unbilled(context: CliContext, destination: Path, days: int) -> int:
     """Write the closed jobs nobody invoiced as CSV, one row each."""

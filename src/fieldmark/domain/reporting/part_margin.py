@@ -5,7 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from fieldmark.db.store import Store
-from fieldmark.domain.reporting.window import Window, instants
+from fieldmark.domain.reporting.window import Window, edge_days, optional_instants
+from fieldmark.money import share_bp
 
 
 @dataclass(frozen=True)
@@ -25,11 +26,7 @@ class PartMargin:
         """Hold the margin and its share as fields, so the JSON carries them."""
         margin = self.billed_cents - self.cost_cents
         object.__setattr__(self, "margin_cents", margin)
-        object.__setattr__(
-            self,
-            "markup_bp",
-            0 if self.cost_cents == 0 else round(10_000 * margin / self.cost_cents),
-        )
+        object.__setattr__(self, "markup_bp", share_bp(margin, self.cost_cents))
 
 
 @dataclass(frozen=True)
@@ -76,10 +73,7 @@ def _issues(store: Store, window: Window | None) -> list[_Issue]:
         " WHERE m.kind IN ('issue','return') AND m.work_order_id IS NOT NULL"
         " AND (? IS NULL OR (m.recorded_at >= ? AND m.recorded_at < ?))"
         " GROUP BY p.id, m.work_order_id",
-        (
-            None if window is None else window.since,
-            *(instants(store, window.start, window.end) if window is not None else (None, None)),
-        ),
+        optional_instants(store, window),
     )
     return [
         _Issue(
@@ -132,6 +126,5 @@ def part_margins(store: Store, *, window: Window | None = None) -> PartMarginRep
         for sku, held in earned.items()
     ]
     found.sort(key=lambda row: (row.markup_bp, row.sku))
-    since = window.since if window is not None else ""
-    until = window.until if window is not None else ""
+    since, until = edge_days(window)
     return PartMarginReport(since=since, until=until, rows=found)

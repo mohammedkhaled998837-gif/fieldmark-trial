@@ -148,17 +148,52 @@ def function_bodies(paths: list[Path]) -> list[FunctionBody]:
     return bodies
 
 
+def positions(text: str) -> dict[str, int]:
+    """Where each letter stands in ``text``, one bit for each place."""
+    found: dict[str, int] = {}
+    for place, letter in enumerate(text):
+        found[letter] = found.get(letter, 0) | 1 << place
+    return found
+
+
+def common_letters(places: dict[str, int], length: int, other: str) -> int:
+    """The most letters two texts share in the same order.
+
+    The blocks ``SequenceMatcher`` lines up are one such run of letters, so its
+    ratio is never above the one this gives. ``places`` and ``length`` describe
+    the first text. Each letter of the other is one step over all its places.
+    """
+    whole = (1 << length) - 1
+    free = whole
+    for letter in other:
+        hit = free & places.get(letter, 0)
+        free = ((free + hit) | (free - hit)) & whole
+    return length - free.bit_count()
+
+
 def near_duplicate_pairs(
     bodies: list[FunctionBody],
 ) -> list[tuple[float, FunctionBody, FunctionBody]]:
     """Pairs of functions whose bodies are at least 80% alike."""
     pairs = []
+    letters = [Counter(body.text) for body in bodies]
     for index, first in enumerate(bodies):
-        for second in bodies[index + 1 :]:
-            matcher = SequenceMatcher(None, first.text, second.text, autojunk=False)
-            if matcher.quick_ratio() < NEAR_DUPLICATE_RATIO:
+        places = positions(first.text)
+        for other in range(index + 1, len(bodies)):
+            second = bodies[other]
+            # No pair is more alike than its lengths, its letters and their order
+            # allow. Lining two long texts up takes seconds, so the pairs that
+            # cannot reach the mark leave first.
+            length = len(first.text) + len(second.text)
+            if 2 * min(len(first.text), len(second.text)) < NEAR_DUPLICATE_RATIO * length:
                 continue
-            ratio = matcher.ratio()
+            if 2 * (letters[index] & letters[other]).total() < NEAR_DUPLICATE_RATIO * length:
+                continue
+            if 2 * common_letters(places, len(first.text), second.text) < (
+                NEAR_DUPLICATE_RATIO * length
+            ):
+                continue
+            ratio = SequenceMatcher(None, first.text, second.text, autojunk=False).ratio()
             if ratio >= NEAR_DUPLICATE_RATIO:
                 pairs.append((round(ratio, 3), first, second))
     pairs.sort(key=lambda pair: -pair[0])

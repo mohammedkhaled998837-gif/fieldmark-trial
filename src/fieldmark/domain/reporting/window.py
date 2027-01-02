@@ -90,6 +90,24 @@ def day_text(store: Store, moment: str | None) -> str:
     return day_of(store, moment) or ""
 
 
+def edge_days(span: Window | None) -> tuple[str, str]:
+    """The first and last day a report prints, both empty when it reads the whole book."""
+    return ("", "") if span is None else (span.since, span.until)
+
+
+def optional_instants(
+    store: Store, span: Window | None
+) -> tuple[str, str, str] | tuple[None, None, None]:
+    """What ``? IS NULL OR (column >= ? AND column < ?)`` binds, all empty for no window.
+
+    The first value only says whether there is a window. The other two are the
+    midnights from :func:`instants`.
+    """
+    if span is None:
+        return None, None, None
+    return (span.since, *instants(store, span.start, span.end))
+
+
 def narrow(
     statement: str,
     parameters: tuple[str, ...],

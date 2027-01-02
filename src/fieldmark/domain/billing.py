@@ -18,7 +18,6 @@ from fieldmark.domain.billing_reads import (
     Invoice,
     InvoiceReads,
     not_void_sql,
-    status_for_balance,
 )
 from fieldmark.domain.contract_coverage import ContractCoverage
 from fieldmark.domain.contracts import ContractRepository
@@ -489,26 +488,21 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
         both read by the writer, in the transaction that writes the note, so a
         second credit cannot be written from the same reading of the balance.
         """
-        invoice = self.get(invoice_id)
-        note = CreditNotes(self._store).add(
-            invoice_id=invoice_id,
-            number=number,
-            amount_cents=amount_cents,
-            reason=reason,
-            issued_on=issued_on,
-            separate=separate,
-        )
-        status = status_for_balance(
-            self.adjusted_total(invoice.id), self.outstanding_cents(invoice_id)
-        )
-        if invoice.status != status:
-            with self._store.mutate(
-                "invoice.settled_by_credit", ENTITY, invoice_id, {"credit": note.number}
-            ):
-                self._store.execute(
-                    "UPDATE invoices SET status = ?, updated_at = ? WHERE id = ?",
-                    (status, format_instant(self._store.clock.now()), invoice_id),
-                )
+        self.get(invoice_id)
+        with self._store.transaction():
+            # The note and the state it leaves the bill in are one move: a stop
+            # between the two left a settled bill among the open ones.
+            note = CreditNotes(self._store).add(
+                invoice_id=invoice_id,
+                number=number,
+                amount_cents=amount_cents,
+                reason=reason,
+                issued_on=issued_on,
+                separate=separate,
+            )
+            self._follow_balance(
+                invoice_id, action="invoice.settled_by_credit", detail={"credit": note.number}
+            )
         return note
 
     def reverse_credit(self, credit_id: str, *, reason: str) -> CreditNote:
@@ -524,17 +518,6 @@ class BillingService(ContractBilling, PaymentsMixin, InvoiceReads):
             # The reversal and the state the invoice is left in are one move: a
             # note taken back with the bill still reading paid leaves the books
             # saying money was settled that no longer was.
-            invoice = self.get(note.invoice_id)
             reversed_note = notes.reverse(credit_id, reason=reason)
-            status = status_for_balance(
-                self.adjusted_total(invoice.id), self.outstanding_cents(invoice.id)
-            )
-            if invoice.status != status and invoice.status in {"issued", "part_paid", "paid"}:
-                with self._store.mutate(
-                    "invoice.status_from_balance", ENTITY, invoice.id, {"status": status}
-                ):
-                    self._store.execute(
-                        "UPDATE invoices SET status = ?, updated_at = ? WHERE id = ?",
-                        (status, format_instant(self._store.clock.now()), invoice.id),
-                    )
+            self._follow_balance(note.invoice_id)
         return reversed_note

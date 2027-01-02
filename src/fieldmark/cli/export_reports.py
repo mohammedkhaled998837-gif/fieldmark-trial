@@ -6,6 +6,7 @@ from pathlib import Path
 
 import click
 
+from fieldmark.cli.check import checked
 from fieldmark.cli.context import CliContext
 from fieldmark.cli.export import (
     CHECK_COLUMNS,
@@ -26,12 +27,12 @@ from fieldmark.cli.export import (
     STATE_TOTAL_COLUMNS,
     SUPPLIER_SCORE_COLUMNS,
     TECHNICIAN_DAYS_COLUMNS,
+    days_window,
     group,
     write_rows,
 )
 from fieldmark.cli.options import parse_day
 from fieldmark.cli.output import emit_text
-from fieldmark.domain.checks import run_checks
 from fieldmark.domain.contracts import ContractRepository
 from fieldmark.domain.reporting import (
     contract_coverage,
@@ -56,14 +57,7 @@ from fieldmark.money import format_money
 
 @group.command("outlook")
 @DESTINATION
-@click.option(
-    "--days",
-    "days",
-    type=click.IntRange(min=1),
-    default=30,
-    show_default=True,
-    help="How far ahead to look.",
-)
+@days_window(30, "How far ahead to look.")
 @click.option(
     "--by-party",
     "by_party",
@@ -90,7 +84,7 @@ def export_outlook(context: CliContext, destination: Path, days: int, by_party: 
 @click.pass_obj
 def export_check(context: CliContext, destination: Path, rule: str | None) -> int:
     """Write what the check found, so it can be worked through away from a terminal."""
-    report = run_checks(context.store(), rule=rule)
+    report = checked(context, rule=rule)
     written = write_rows(destination, CHECK_COLUMNS, report.findings)
     emit_text(
         context,
@@ -101,14 +95,7 @@ def export_check(context: CliContext, destination: Path, rule: str | None) -> in
 
 @group.command("supplier-score")
 @DESTINATION
-@click.option(
-    "--days",
-    "days",
-    type=click.IntRange(min=1),
-    default=180,
-    show_default=True,
-    help="How far back to read the orders and the deliveries.",
-)
+@days_window(180, "How far back to read the orders and the deliveries.")
 @click.pass_obj
 def export_supplier_score(context: CliContext, destination: Path, days: int) -> int:
     """Write what each supplier costs and how they delivered, as CSV."""
@@ -121,14 +108,7 @@ def export_supplier_score(context: CliContext, destination: Path, days: int) -> 
 
 @group.command("technician-days")
 @DESTINATION
-@click.option(
-    "--days",
-    "days",
-    type=click.IntRange(min=1),
-    default=30,
-    show_default=True,
-    help="How far back to count the days worked.",
-)
+@days_window(30, "How far back to count the days worked.")
 @click.pass_obj
 def export_technician_days(context: CliContext, destination: Path, days: int) -> int:
     """Write the days each technician worked, as CSV."""
@@ -141,14 +121,7 @@ def export_technician_days(context: CliContext, destination: Path, days: int) ->
 
 @group.command("given-away")
 @DESTINATION
-@click.option(
-    "--days",
-    "days",
-    type=click.IntRange(min=1),
-    default=90,
-    show_default=True,
-    help="How far back to read the unbillable time.",
-)
+@days_window(90, "How far back to read the unbillable time.")
 @click.pass_obj
 def export_given_away(context: CliContext, destination: Path, days: int) -> int:
     """Write the unbillable time per technician, as CSV."""
@@ -165,14 +138,7 @@ def export_given_away(context: CliContext, destination: Path, days: int) -> int:
 
 @group.command("job-margin")
 @DESTINATION
-@click.option(
-    "--days",
-    "days",
-    type=click.IntRange(min=1),
-    default=90,
-    show_default=True,
-    help="How far back to take the closed jobs.",
-)
+@days_window(90, "How far back to take the closed jobs.")
 @click.pass_obj
 def export_job_margin(context: CliContext, destination: Path, days: int) -> int:
     """Write what each technician's work billed and left, as CSV."""
@@ -185,14 +151,7 @@ def export_job_margin(context: CliContext, destination: Path, days: int) -> int:
 
 @group.command("job-mix")
 @DESTINATION
-@click.option(
-    "--days",
-    "days",
-    type=click.IntRange(min=1),
-    default=90,
-    show_default=True,
-    help="How far back to take the closed jobs.",
-)
+@days_window(90, "How far back to take the closed jobs.")
 @click.option(
     "--by-customer",
     "by_customer",
@@ -217,14 +176,7 @@ def export_job_mix(context: CliContext, destination: Path, days: int, by_custome
 
 @group.command("contract-cover")
 @DESTINATION
-@click.option(
-    "--days",
-    "days",
-    type=click.IntRange(min=1),
-    default=180,
-    show_default=True,
-    help="How far back to count the visits to covered machines.",
-)
+@days_window(180, "How far back to count the visits to covered machines.")
 @click.pass_obj
 def export_contract_cover(context: CliContext, destination: Path, days: int) -> int:
     """Write every covered machine and its visits, as CSV."""
@@ -255,14 +207,7 @@ def export_quote_age(context: CliContext, destination: Path) -> int:
 
 @group.command("quote-win")
 @DESTINATION
-@click.option(
-    "--days",
-    "days",
-    type=click.IntRange(min=1),
-    default=365,
-    show_default=True,
-    help="How far back to take the quotes that were raised.",
-)
+@days_window(365, "How far back to take the quotes that were raised.")
 @click.pass_obj
 def export_quote_win(context: CliContext, destination: Path, days: int) -> int:
     """Write the per-customer quote record out, as CSV."""
@@ -275,14 +220,7 @@ def export_quote_win(context: CliContext, destination: Path, days: int) -> int:
 
 @group.command("scorecard")
 @DESTINATION
-@click.option(
-    "--days",
-    "days",
-    type=click.IntRange(min=1),
-    default=90,
-    show_default=True,
-    help="How far back to read the hours and the closed jobs.",
-)
+@days_window(90, "How far back to read the hours and the closed jobs.")
 @click.pass_obj
 def export_scorecard(context: CliContext, destination: Path, days: int) -> int:
     """Write one row per technician, as CSV."""
@@ -294,14 +232,7 @@ def export_scorecard(context: CliContext, destination: Path, days: int) -> int:
 
 @group.command("retention")
 @DESTINATION
-@click.option(
-    "--days",
-    "days",
-    type=click.IntRange(min=1),
-    default=365,
-    show_default=True,
-    help="Window to count what an account was worth.",
-)
+@days_window(365, "Window to count what an account was worth.")
 @click.option("--until", "until", help="Read the book as it stood on this day.")
 @click.option("--quiet", "only_quiet", is_flag=True, help="Only accounts that have gone quiet.")
 @click.option(
@@ -335,14 +266,7 @@ def export_retention(
 
 @group.command("lead-times")
 @DESTINATION
-@click.option(
-    "--days",
-    "days",
-    type=click.IntRange(min=1),
-    default=365,
-    show_default=True,
-    help="Window to count deliveries over.",
-)
+@days_window(365, "Window to count deliveries over.")
 @click.pass_obj
 def export_lead_times(context: CliContext, destination: Path, days: int) -> int:
     """Write how long each supplier actually took, as CSV."""

@@ -497,3 +497,14 @@ def test_a_contract_active_past_its_end_date_is_found(store, account, asset) -> 
     ContractLifecycle(store).activate(contract.id)
 
     assert run_checks(store).rules.get("contract still active after its end date") == 1
+
+
+def test_an_unknown_rule_is_refused_the_same_way_by_both_commands(run, tmp_path) -> None:
+    assert run("init")[0] == 0
+    target = tmp_path / "check.csv"
+    looked = run("check", "--rule", "no-such-rule")
+    exported = run("export", "check", "--rule", "no-such-rule", "--out", str(target))
+    assert looked == exported
+    assert exported[0] in {1, 2}
+    assert "no rule called no-such-rule; the rules are: " in exported[2]
+    assert not target.exists()

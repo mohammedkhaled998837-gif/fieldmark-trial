@@ -6,8 +6,18 @@ import click
 
 from fieldmark.cli.context import CliContext
 from fieldmark.cli.output import emit_report
-from fieldmark.domain.checks import run_checks
+from fieldmark.domain.checks import CheckReport, run_checks
 from fieldmark.errors import ValidationError
+
+
+def checked(context: CliContext, *, limit: int = 200, rule: str | None = None) -> CheckReport:
+    """Run the check, and refuse a limit or a rule it does not know."""
+    try:
+        return run_checks(context.store(), limit=limit, rule=rule)
+    except ValueError as error:
+        field = "rule" if rule is not None and str(error).startswith("no rule") else "limit"
+        value = rule if field == "rule" else limit
+        raise ValidationError(str(error), field=field, value=value) from error
 
 
 @click.command(name="check")
@@ -16,12 +26,7 @@ from fieldmark.errors import ValidationError
 @click.pass_obj
 def command(context: CliContext, limit: int, rule: str | None) -> int:
     """Look for records that cannot be right, and name each one."""
-    try:
-        report = run_checks(context.store(), limit=limit, rule=rule)
-    except ValueError as error:
-        field = "rule" if rule is not None and str(error).startswith("no rule") else "limit"
-        value = rule if field == "rule" else limit
-        raise ValidationError(str(error), field=field, value=value) from error
+    report = checked(context, limit=limit, rule=rule)
     summary = ", ".join(f"{rule}: {count}" for rule, count in report.rules.items())
     emit_report(
         context,

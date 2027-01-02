@@ -18,24 +18,8 @@ from datetime import date
 
 from fieldmark.clock import local_day, parse_instant
 from fieldmark.db.store import Store
-from fieldmark.domain.reporting.money import job_cost
+from fieldmark.domain.reporting.account_cost import AccountCost, costs_by_account
 from fieldmark.domain.reporting.window import bounds, instants
-
-
-@dataclass(frozen=True)
-class WarrantyCost:
-    """One account's warranty work in the window and what it cost."""
-
-    code: str
-    name: str
-    jobs: int
-    billed_cents: int
-    cost_cents: int
-    margin_cents: int = field(init=False)
-
-    def __post_init__(self) -> None:
-        """Hold the margin as a field, so the JSON carries it."""
-        object.__setattr__(self, "margin_cents", self.billed_cents - self.cost_cents)
 
 
 @dataclass(frozen=True)
@@ -44,7 +28,7 @@ class WarrantyCostReport:
 
     since: str
     until: str
-    rows: list[WarrantyCost] = field(default_factory=list)
+    rows: list[AccountCost] = field(default_factory=list)
 
     @property
     def jobs(self) -> int:
@@ -78,30 +62,13 @@ def warranty_costs(
         " AND w.reported_at >= ? AND w.reported_at < ?",
         instants(store, start, end),
     )
-    held: dict[str, list[int]] = {}
-    names: dict[str, str] = {}
+    covered = []
     for row in rows:
         # The cover stood on the day the call came in where the machine is, so
         # the day is read there rather than from the UTC text of the timestamp.
         reported_on = local_day(parse_instant(row.text("reported_at")), store.zone)
-        if reported_on.isoformat() > row.text("warranty_until"):
-            continue
-        code = row.text("code")
-        names[code] = row.text("name")
-        cost = job_cost(store, row.text("work_order_id"))
-        counted = held.setdefault(code, [0, 0, 0])
-        counted[0] += 1
-        counted[1] += cost.billed_cents
-        counted[2] += cost.parts_cost_cents + cost.labour_value_cents
-    found = [
-        WarrantyCost(
-            code=code,
-            name=names[code],
-            jobs=counted[0],
-            billed_cents=counted[1],
-            cost_cents=counted[2],
-        )
-        for code, counted in held.items()
-    ]
-    found.sort(key=lambda row: (-row.cost_cents, row.code))
-    return WarrantyCostReport(since=start.isoformat(), until=end.isoformat(), rows=found)
+        if reported_on.isoformat() <= row.text("warranty_until"):
+            covered.append(row)
+    return WarrantyCostReport(
+        since=start.isoformat(), until=end.isoformat(), rows=costs_by_account(store, covered)
+    )

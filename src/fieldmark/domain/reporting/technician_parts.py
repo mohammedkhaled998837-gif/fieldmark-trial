@@ -17,7 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from fieldmark.db.store import Store
-from fieldmark.domain.reporting.window import Window, instants
+from fieldmark.domain.reporting.window import Window, edge_days, optional_instants
 
 
 @dataclass(frozen=True)
@@ -63,10 +63,7 @@ def technician_parts(store: Store, *, window: Window | None = None) -> Technicia
         " JOIN work_orders w ON w.id = l.work_order_id"
         " WHERE (? IS NULL OR (w.reported_at >= ? AND w.reported_at < ?))"
         " GROUP BY t.id, t.code, t.name, w.id",
-        (
-            None if window is None else window.since,
-            *(instants(store, window.start, window.end) if window is not None else (None, None)),
-        ),
+        optional_instants(store, window),
     )
     lead: dict[str, tuple[str, int]] = {}
     for row in rows:
@@ -107,6 +104,5 @@ def technician_parts(store: Store, *, window: Window | None = None) -> Technicia
         for code, counted in held.items()
     ]
     found.sort(key=lambda row: (-row.parts_per_job_cents, row.code))
-    since = window.since if window is not None else ""
-    until = window.until if window is not None else ""
+    since, until = edge_days(window)
     return TechnicianPartsReport(since=since, until=until, rows=found)

@@ -1,4 +1,4 @@
-"""Helpers the money tests share: one job, one invoice, one payment.
+"""Helpers the money and export tests share: one job, one invoice, one payment.
 
 Four test modules ask the same questions of the same book, so the book is built
 here once. They are ordinary functions rather than fixtures because a test that
@@ -8,8 +8,11 @@ needs two invoices calls the builder twice.
 from __future__ import annotations
 
 import itertools
+from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import datetime
+
+Run = Callable[..., tuple[int, str, str]]
 
 UTC_DAY = "2026-03-02"
 
@@ -189,3 +192,28 @@ def _booked_job(store, account, site, contract, technician, *, code: str):
         billable=True,
     )
     return order, lifecycle
+
+
+def _reported_job(run: Run) -> None:
+    """The one job on the prepared chiller, opened from the command line as WO-1."""
+    status, _, err = run(
+        "workorder",
+        "open",
+        "--customer",
+        "ACME",
+        "--site",
+        "HQ",
+        "--asset",
+        "CH-01",
+        "--code",
+        "WO-1",
+        "--kind",
+        "corrective",
+        "--priority",
+        "high",
+        "--summary",
+        "Chiller tripped",
+        "--reported",
+        "2026-03-02T09:00:00Z",
+    )
+    assert status == 0, err
